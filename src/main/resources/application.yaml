@@ -77,3 +77,11 @@ management:
   endpoint:
     health:
       show-details: never
+      # /health/liveness solo dice si el proceso responde y no consulta Firestore: es el que usa el
+      # healthcheck de Docker cada 30 s, para no gastar la cuota diaria de lecturas de Firestore.
+      # /health/readiness y /health siguen incluyendo Firestore (DEV_06 y verificación del CD).
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,firestore

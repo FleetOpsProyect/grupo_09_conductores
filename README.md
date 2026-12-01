@@ -117,6 +117,8 @@ Nota: se fija `localstack/localstack:4.14.0` (última imagen Community); el tag 
 | `PUT` | `/drivers/{id}` | Actualiza `full_name` y `email` (obligatorios) y `phone`: sin la clave se mantiene, con `null` se borra, con un valor se reemplaza. `document_number` no es editable (`400` con `NOT_EDITABLE` si llega con otro valor) y `status` se ignora. Si algo cambia, guarda `driver_updated_event` en el outbox. Responde `200`, `400`, `404` o `503` (y `401`/`403` desde API Gateway). Solo `FLEET_ADMIN`. |
 | `POST` | `/drivers/{id}/medical-release` | Registra el alta médica de un conductor (HU-10). Responde `200`, `400`, `404`, `409` o `503` (y `401`/`403` desde API Gateway). Solo `FLEET_ADMIN`. |
 | `GET` | `/health` | Salud del servicio y de Firestore. Responde `200` o `503`. Puerto de gestión (`18001`). |
+| `GET` | `/health/liveness` | Solo indica si el proceso responde; no consulta Firestore. Lo usa el healthcheck de Docker. Puerto de gestión (`18001`). |
+| `GET` | `/health/readiness` | Indica si el servicio puede atender: incluye Firestore. Responde `200` o `503`. Puerto de gestión (`18001`). |
 | `GET` | `/metrics` | Métricas en formato Prometheus. Puerto de gestión (`18001`). |
 | `GET` | `/info` | Información del servicio. Puerto de gestión (`18001`). |
 | `GET` | `/v3/api-docs` | Especificación OpenAPI en JSON, con propiedades en snake_case. |
@@ -196,6 +198,11 @@ y un puerto propio, `MANAGEMENT_PORT` (`18001`), separado del de la API (`8085`)
 puede ser público sin exponer las métricas. Por ejemplo:
 `curl http://localhost:18001/health` y `curl http://localhost:18001/metrics`. En el puerto `8085`,
 esas rutas responden `404`.
+
+El healthcheck de Docker (cada 30 s) usa `/health/liveness`, que no consulta Firestore. Cada
+consulta a Firestore gasta al menos una lectura de la cuota diaria (50.000 en el plan gratuito), y un
+chequeo cada 30 s son unas 2.880 lecturas al día solo por estar encendido. `/health` y
+`/health/readiness` sí consultan Firestore; el CD usa `/health` al desplegar.
 
 En `/metrics`, las métricas de eventos son:
 

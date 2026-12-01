@@ -28,7 +28,8 @@ services:
     volumes:
       - "${FIREBASE_CREDENTIALS_PATH:-./credentials/firebase-adminsdk.json}:/secrets/firebase-adminsdk.json:ro"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:18001/health > /dev/null || exit 1"]
+      # liveness no consulta Firestore: este chequeo corre cada 30 s y no debe gastar cuota de lecturas.
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:18001/health/liveness > /dev/null || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
