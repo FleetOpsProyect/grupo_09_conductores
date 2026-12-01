@@ -51,17 +51,16 @@ Toda la configuración llega por variables de entorno (DEV_04). La columna **Loc
 | `OUTBOX_PUBLISH_INTERVAL_MS` | Intervalo del publicador del outbox. | `2000` (2 s) | `2000` (2 s) | Implementada |
 | `OUTBOX_BATCH_SIZE` | Máximo de eventos pendientes por ciclo del publicador. | `50` | `50` | Implementada |
 | `OUTBOX_PUBLISHER_ENABLED` | Habilita el publicador periódico del outbox. | `true` | `true` | Implementada |
-| `DOCUMENTACION_URL` | URL del servicio de Documentación (G1). | pendiente: la entrega el equipo de Documentación | pendiente: la entrega el equipo de Documentación | Prevista (HU-07) |
-| `DOCUMENTACION_TIMEOUT_MS` | Timeout hacia Documentación. | `2000` (2 s) | `2000` (2 s) | Prevista (HU-07) |
-| `CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES` | Fallos consecutivos para abrir el Circuit Breaker. | `5` | `5` | Prevista (HU-07) |
-| `CIRCUIT_BREAKER_WAIT_DURATION_MS` | Espera con el circuito abierto. | `30000` (30 s) | `30000` (30 s) | Prevista (HU-07) |
+| `DOCUMENTACION_URL` | URL del servicio de Documentación (G1). | pendiente: la entrega el equipo de Documentación | pendiente: la entrega el equipo de Documentación | Implementada (HU-07) |
+| `DOCUMENTACION_TIMEOUT_MS` | Timeout hacia Documentación. | `2000` (2 s) | `2000` (2 s) | Implementada (HU-07) |
+| `CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES` | Fallos consecutivos para abrir el Circuit Breaker. | `5` | `5` | Implementada (HU-07) |
+| `CIRCUIT_BREAKER_WAIT_DURATION_MS` | Espera con el circuito abierto. | `30000` (30 s) | `30000` (30 s) | Implementada (HU-07) |
 | `JAVA_TOOL_OPTIONS` | Opciones JVM del contenedor. Viene fijada en el `Dockerfile`; solo se define para cambiarla. | `-XX:MaxRAMPercentage=75.0` (Dockerfile) | `-XX:MaxRAMPercentage=75.0` (Dockerfile) | Implementada |
 | `DOCKERHUB_USER` | Usuario de Docker Hub (secreto `DOCKERHUB_USERNAME` en CI/CD). | — | usuario de Docker Hub del equipo | Infra |
 | `IMAGE_NAME` | Nombre de la imagen Docker. | — | `ms-conductores` | Infra |
 | `IMAGE_TAG` | Etiqueta de la imagen. El CD publica el SHA del commit y `latest` (desde `main`), y en cada despliegue la reemplaza por el SHA. | — | `latest` | Infra |
 
-*Prevista (HU-07)*: el código todavía no la lee; la usará la integración con Documentación y su
-Circuit Breaker. *Infra*: la usa `docker-compose.prod.yml`, no la aplicación.
+*Infra*: la usa `docker-compose.prod.yml`, no la aplicación.
 
 En producción el JSON de Firebase se monta como volumen de solo lectura en
 `/secrets/firebase-adminsdk.json` (ver `docker-compose.prod.yml`).
@@ -178,6 +177,20 @@ curl -X POST http://localhost:8085/drivers \
   }'
 ```
 
+### Consulta de conductores con licencia vigente (HU-07)
+
+El endpoint `GET /drivers` admite el parámetro opcional `valid_until=AAAA-MM-DD` (por ejemplo, `GET /drivers?status=ACTIVE&valid_until=2026-12-31`) para listar conductores cuya licencia de conducción está vigente hasta esa fecha:
+
+- **Validación**: `valid_until` debe cumplir el formato calendario `AAAA-MM-DD` (`400 INVALID_DATA` con `INVALID_FORMAT`) y no ser anterior a la fecha actual en GMT-5 / `America/Bogota` (`400 INVALID_DATA` con `VALUE_NOT_ALLOWED`). Cuando `valid_until` está presente, `page` y `size` se ignoran sin validarse.
+- **Candidatos y lotes**: se consultan en Firestore los conductores que cumplen `status`, excluyendo siempre `MEDICAL_HOLD_INCIDENT`, y se envían en lotes de hasta **100** IDs a Documentación (`GET /documents/validity-check?owner_type=DRIVER&valid_until=...&owner_ids=...&size=100`) propagando `X-Correlation-Id`.
+- **Respuesta**: `{"content": [...], "total": n, "truncated": bool}` ordenada ascendentemente por `created_at` y sin paginar. `content` tiene un máximo de **500** elementos; `total` indica el total de conductores vigentes encontrados y `truncated` es `true` cuando supera los 500.
+- **Configuración de Documentación y Circuit Breaker (Resilience4j)**:
+  - `DOCUMENTACION_URL`: URL base del servicio de Documentación.
+  - `DOCUMENTACION_TIMEOUT_MS`: timeout HTTP hacia Documentación (por defecto `2000` ms).
+  - `CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES`: fallos consecutivos necesarios para abrir el circuito (por defecto `5`).
+  - `CIRCUIT_BREAKER_WAIT_DURATION_MS`: tiempo que permanece abierto antes de pasar a *half-open* (por defecto `30000` ms).
+- **Fallo de dependencia (`503 DEPENDENCY_UNAVAILABLE`)**: si Documentación tarda más del timeout, responde 5xx o el circuito está abierto en cualquier lote, toda la petición falla inmediatamente con `503 DEPENDENCY_UNAVAILABLE` (`"No fue posible validar la vigencia de las licencias, intente nuevamente"`), sin devolver listas parciales.
+
 Los endpoints de gestión usan la raíz del servicio (`/health`, `/metrics` e `/info`, no `/actuator/*`)
 y un puerto propio, `MANAGEMENT_PORT` (`18001`), separado del de la API (`8085`). Así el puerto de la API
 puede ser público sin exponer las métricas. Por ejemplo:
@@ -192,13 +205,15 @@ En `/metrics`, las métricas de eventos son:
 - `drivers_outbox_pending`: eventos que siguen pendientes en Firestore.
 
 **Consumo SQS:**
-- `drivers_events_consumed_total{event_type, result}`: eventos consumidos con `result = processed` o `duplicate`.
+- `drivers_events_consumed_total{event_type, result}`: eventos consumidos con `result = processed`, `duplicate` o `ignored` (documento que no es de conductor, por ejemplo, evento que iba dirigido a vehículs).
 - `drivers_events_dlq_total{event_type, reason}`: eventos enviados o derivados a la DLQ con `reason = invalid_message`, `driver_not_found` o `max_retries`.
 
 ### Publicador del outbox
 
-El registro de un conductor, el alta médica y la modificación de sus datos (`driver_updated_event`, solo si
-algún campo cambia) guardan el evento en `outbox_events` en la misma
+El registro de un conductor, el alta médica, la modificación de sus datos (`driver_updated_event`, solo si
+algún campo cambia), el vencimiento de su licencia y los incidentes graves (`driver_blocked_event`, solo si
+el conductor estaba `ACTIVE`; el consumidor lo guarda junto con `processed_events`), y la renovación de su
+documento (`driver_activated_event`, solo si el conductor queda `ACTIVE`; también lo guarda el consumidor junto con `processed_events`) guardan el evento en `outbox_events` en la misma
 transacción de Firestore, con estado `PENDING`, y responde sin esperar a SNS. Un proceso programado,
 cada `OUTBOX_PUBLISH_INTERVAL_MS` (2 s), lee hasta `OUTBOX_BATCH_SIZE` eventos `PENDING` en orden de
 `created_at`, los publica en `fleetops_driver_events` con el message attribute `event_type` y los marca
@@ -214,19 +229,22 @@ publica y queda `SENT`.
 El consumidor escucha en la cola `fleetops_driver_queue` (conectada por suscripciones SNS a eventos
 de documentación e incidentes). Procesa:
 - `document_expired_event`: aplica bloqueo de documentos al conductor (`INACTIVE_EXPIRED_DOCUMENTS`).
-- `document_renewed_event`: retira el bloqueo de documentos (`ACTIVE`).
-- `severe_incident_reported_event`: aplica bloqueo médico (`MEDICAL_HOLD_INCIDENT`).
+- `document_renewed_event`: retira el bloqueo de documentos; el conductor queda `ACTIVE` si no tiene bloqueo médico (si lo tiene, sigue en `MEDICAL_HOLD_INCIDENT`).
+- `severe_incident_reported_event`: aplica bloqueo médico (`MEDICAL_HOLD_INCIDENT`) sin quitar un bloqueo documental; si el conductor estaba `ACTIVE`, guarda `driver_blocked_event` en el outbox.
 
 Acepta el mensaje tal cual o envuelto en la notificación de SNS, y valida el sobre estándar:
-`event_id` y `correlation_id` (UUID), `event_type`, `source`, `occurred_at` (ISO 8601 con offset)
-y `data.driver_id` (UUID). Los campos adicionales se ignoran.
+`event_id` y `correlation_id` (UUID), `event_type`, `source` y `occurred_at` (ISO 8601 con offset o `Z`).
+En `data`, `document_expired_event` debe traer `document_id`, `document_type`, `owner_type`, `owner_id`
+y `expiration_date`, y el conductor es `owner_id` (UUID). `document_renewed_event` debe traer `document_id`, `document_type`, `owner_type` y `owner_id` (sin `expiration_date`). `severe_incident_reported_event` debe traer `driver_id` e `incident_id` (UUID).
+Los campos adicionales se ignoran.
 
 | Caso | Qué hace | Log | Métrica |
 | :--- | :--- | :--- | :--- |
-| Evento válido | Cambia el estado del conductor y confirma el mensaje. | — | `drivers_events_consumed_total{result="processed"}` |
+| Evento válido | Cambia el estado del conductor y confirma el mensaje. | INFO con `owner_id` y `document_id` en eventos de documentos; con `driver_id` e `incident_id` para incidente grave | `drivers_events_consumed_total{result="processed"}` |
 | `event_id` ya procesado | Confirma el mensaje sin cambios. | — | `drivers_events_consumed_total{result="duplicate"}` |
+| Documento que no es de un conductor (`owner_type` distinto de `DRIVER`) | Confirma el mensaje sin cambios, sin filtrar por `document_type`. | DEBUG | `drivers_events_consumed_total{result="ignored"}` |
 | JSON inválido, campo faltante o `event_type` desconocido | Lo envía a la DLQ sin reintentos, con los atributos `event_type` y `reason`. | ERROR con `event_id` y el motivo | `drivers_events_dlq_total{reason="invalid_message"}` |
-| Conductor inexistente | Lo envía a la DLQ sin reintentos. | WARN | `drivers_events_dlq_total{reason="driver_not_found"}` |
+| Conductor inexistente | Lo envía a la DLQ sin reintentos. | WARN con `owner_id` (o `driver_id`) y `event_id` | `drivers_events_dlq_total{reason="driver_not_found"}` |
 | Firestore no responde | No confirma el mensaje; SQS lo reentrega y, al 3.er intento fallido, la redrive policy (`maxReceiveCount = 3`) lo mueve a la DLQ. | ERROR en el 3.er intento | `drivers_events_dlq_total{reason="max_retries"}` |
 
 El número de intento sale del atributo `ApproximateReceiveCount` de SQS, que Spring Cloud AWS expone
@@ -236,7 +254,7 @@ como la cabecera `Sqs_Msa_ApproximateReceiveCount`.
 una sola transacción de Firestore. Si el `event_id` ya existe, la transacción no escribe nada, así que
 dos entregas del mismo evento no pueden cambiar el conductor dos veces.
 
-`DriverEventListenerLocalStackIntegrationTest` prueba los 4 casos contra LocalStack y el emulador de
+`DriverEventListenerLocalStackIntegrationTest` prueba los casos de `document_expired_event` y `document_renewed_event` contra LocalStack y el emulador de
 Firestore.
 
 ## Firestore
