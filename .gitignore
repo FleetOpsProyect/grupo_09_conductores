@@ -58,4 +58,7 @@ secrets/
 
 # Logs
 logs/
+
+# Reportes locales de OWASP ZAP (no van al repo)
+reporte-*.html
 *.log
