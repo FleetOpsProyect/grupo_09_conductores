@@ -10,6 +10,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.RestClient;
 
 /**
@@ -23,17 +24,24 @@ class OpenApiContractIntegrationTest extends BaseIntegrationTest {
     private int port;
 
     private JsonNode spec;
+    private ResponseEntity<String> specResponse;
 
     @BeforeEach
     void loadSpec() throws Exception {
-        String body = RestClient.builder()
+        specResponse = RestClient.builder()
                 .baseUrl("http://localhost:" + port)
                 .build()
                 .get()
                 .uri("/v3/api-docs")
                 .retrieve()
-                .body(String.class);
-        spec = MAPPER.readTree(body);
+                .toEntity(String.class);
+        spec = MAPPER.readTree(specResponse.getBody());
+    }
+
+    @Test
+    void apiDocsIncludesSecurityHeaders() {
+        assertThat(specResponse.getHeaders().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
+        assertThat(specResponse.getHeaders().getFirst("Cross-Origin-Resource-Policy")).isEqualTo("same-origin");
     }
 
     @Test
