@@ -48,7 +48,8 @@ Toda la configuración llega por variables de entorno (DEV_04). La columna **Loc
 | `FLEETOPS_DRIVER_QUEUE_URL` | URL de la cola `fleetops_driver_queue`. | `http://localhost:4566/000000000000/fleetops_driver_queue` | `https://sqs.us-east-1.amazonaws.com/<cuenta>/fleetops_driver_queue` | Implementada |
 | `FLEETOPS_DRIVER_DLQ_URL` | URL de la DLQ `fleetops_driver_dlq`. | `http://localhost:4566/000000000000/fleetops_driver_dlq` | `https://sqs.us-east-1.amazonaws.com/<cuenta>/fleetops_driver_dlq` | Implementada |
 | `FLEETOPS_CONSUMER_ENABLED` | Habilita el consumidor SQS de `fleetops_driver_queue`. Las pruebas lo apagan, salvo la de LocalStack. | `true` | `true` | Implementada |
-| `OUTBOX_PUBLISH_INTERVAL_MS` | Intervalo del publicador del outbox. | `2000` (2 s) | `2000` (2 s) | Implementada |
+| `OUTBOX_PUBLISH_INTERVAL_MS` | Tiempo máximo entre consultas del publicador del outbox a Firestore cuando no hay avisos de eventos nuevos (respaldo para reintentos y pendientes). | `60000` (60 s) | `60000` (60 s) | Implementada |
+| `OUTBOX_WAKE_UP_CHECK_MS` | Cada cuánto el publicador revisa en memoria si un caso de uso avisó de eventos nuevos. No consulta Firestore. | `500` | `500` | Implementada |
 | `OUTBOX_BATCH_SIZE` | Máximo de eventos pendientes por ciclo del publicador. | `50` | `50` | Implementada |
 | `OUTBOX_PUBLISHER_ENABLED` | Habilita el publicador periódico del outbox. | `true` | `true` | Implementada |
 | `DOCUMENTACION_URL` | URL del servicio de Documentación (G1). | pendiente: la entrega el equipo de Documentación | pendiente: la entrega el equipo de Documentación | Implementada (HU-07) |
@@ -221,13 +222,19 @@ El registro de un conductor, el alta médica, la modificación de sus datos (`dr
 algún campo cambia), el vencimiento de su licencia y los incidentes graves (`driver_blocked_event`, solo si
 el conductor estaba `ACTIVE`; el consumidor lo guarda junto con `processed_events`), y la renovación de su
 documento (`driver_activated_event`, solo si el conductor queda `ACTIVE`; también lo guarda el consumidor junto con `processed_events`) guardan el evento en `outbox_events` en la misma
-transacción de Firestore, con estado `PENDING`, y responde sin esperar a SNS. Un proceso programado,
-cada `OUTBOX_PUBLISH_INTERVAL_MS` (2 s), lee hasta `OUTBOX_BATCH_SIZE` eventos `PENDING` en orden de
-`created_at`, los publica en `fleetops_driver_events` con el message attribute `event_type` y los marca
-`SENT` cuando SNS confirma.
+transacción de Firestore, con estado `PENDING`, y responde sin esperar a SNS. Un proceso programado
+lee hasta `OUTBOX_BATCH_SIZE` eventos `PENDING` en orden de `created_at`, los publica en
+`fleetops_driver_events` con el message attribute `event_type` y los marca `SENT` cuando SNS confirma.
+
+Cada consulta a Firestore gasta al menos una lectura de la cuota diaria aunque no devuelva nada, así
+que el publicador no consulta a ciegas. Cuando una transacción guarda un evento, avisa al publicador, y
+este lo publica en menos de `OUTBOX_WAKE_UP_CHECK_MS` (500 ms). Sin avisos, solo consulta cada
+`OUTBOX_PUBLISH_INTERVAL_MS` (60 s) como respaldo. Si un lote sale lleno y se publicó al menos un
+evento, consulta de nuevo enseguida para vaciar la cola; si no se publicó ninguno (SNS caído), espera
+la consulta de respaldo para no repetir en bucle.
 
 Si SNS no responde, el evento sigue `PENDING`, suma `attempts` y se intenta de nuevo en la siguiente
-pasada. `OutboxSnsOutageIntegrationTest` lo prueba de punta a punta con un SNS simulado caído:
+consulta de respaldo. `OutboxSnsOutageIntegrationTest` lo prueba de punta a punta con un SNS simulado caído:
 `POST /drivers` responde `201`, el evento queda `PENDING` con `attempts > 0` y, cuando SNS vuelve, se
 publica y queda `SENT`.
 
