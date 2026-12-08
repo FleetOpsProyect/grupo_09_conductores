@@ -1,7 +1,7 @@
 # ms-conductores
 
-Microservicio REST para la gestión de conductores de FleetOps (Grupo 09). Expone el CRUD de
-conductores, persiste en Firestore, publica salud y métricas para Prometheus y documenta la API
+Microservicio REST para la gestión de conductores de FleetOps (Grupo 09). Expone el registro,
+la consulta, el listado y la actualización de conductores (no hay borrado), persiste en Firestore, publica salud y métricas para Prometheus y documenta la API
 con OpenAPI.
 
 ## Stack
@@ -52,7 +52,7 @@ Toda la configuración llega por variables de entorno (DEV_04). La columna **Loc
 | `OUTBOX_WAKE_UP_CHECK_MS` | Cada cuánto el publicador revisa en memoria si un caso de uso avisó de eventos nuevos. No consulta Firestore. | `500` | `500` | Implementada |
 | `OUTBOX_BATCH_SIZE` | Máximo de eventos pendientes por ciclo del publicador. | `50` | `50` | Implementada |
 | `OUTBOX_PUBLISHER_ENABLED` | Habilita el publicador periódico del outbox. | `true` | `true` | Implementada |
-| `DOCUMENTACION_URL` | URL del servicio de Documentación (G1). | pendiente: la entrega el equipo de Documentación | pendiente: la entrega el equipo de Documentación | Implementada (HU-07) |
+| `DOCUMENTACION_URL` | URL base del servicio de Documentación (G1). Vacía: `GET /drivers?valid_until=...` responde `503 DEPENDENCY_UNAVAILABLE`. | vacía (la entrega el equipo de Documentación) | vacía en el ejemplo; en la EC2, la URL real | Implementada (HU-07) |
 | `DOCUMENTACION_TIMEOUT_MS` | Timeout hacia Documentación. | `2000` (2 s) | `2000` (2 s) | Implementada (HU-07) |
 | `CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES` | Fallos consecutivos para abrir el Circuit Breaker. | `5` | `5` | Implementada (HU-07) |
 | `CIRCUIT_BREAKER_WAIT_DURATION_MS` | Espera con el circuito abierto. | `30000` (30 s) | `30000` (30 s) | Implementada (HU-07) |
@@ -114,7 +114,7 @@ Nota: se fija `localstack/localstack:4.14.0` (última imagen Community); el tag 
 | :--- | :--- | :--- |
 | `POST` | `/drivers` | Registra un conductor. Responde `201`, `400`, `409` o `503` (y `401`/`403` desde API Gateway). Solo `FLEET_ADMIN`. |
 | `GET` | `/drivers/{id}` | Consulta un conductor por UUID. Responde `200`, `404` (también `404` si el id no es un UUID) o `503` (y `401`/`403` desde API Gateway). `FLEET_ADMIN` cualquier id; `DRIVER` solo el suyo (HU-03). |
-| `GET` | `/drivers` | Lista conductores con filtros opcionales `status`, `page` y `size` (`size` entre 1 y 100). Responde `200`, `400` o `503` (y `401`/`403` desde API Gateway). Solo `FLEET_ADMIN`. |
+| `GET` | `/drivers` | Lista conductores con filtros opcionales `status`, `page` y `size` (`size` entre 1 y 100). Con `valid_until`, lista los de licencia vigente (HU-07, ver abajo). Responde `200`, `400` o `503` (y `401`/`403` desde API Gateway). Solo `FLEET_ADMIN`. |
 | `PUT` | `/drivers/{id}` | Actualiza `full_name` y `email` (obligatorios) y `phone`: sin la clave se mantiene, con `null` se borra, con un valor se reemplaza. `document_number` no es editable (`400` con `NOT_EDITABLE` si llega con otro valor) y `status` se ignora. Si algo cambia, guarda `driver_updated_event` en el outbox. Responde `200`, `400`, `404` o `503` (y `401`/`403` desde API Gateway). Solo `FLEET_ADMIN`. |
 | `POST` | `/drivers/{id}/medical-release` | Registra el alta médica de un conductor (HU-10). Responde `200`, `400`, `404`, `409` o `503` (y `401`/`403` desde API Gateway). Solo `FLEET_ADMIN`. |
 | `GET` | `/health` | Salud del servicio y de Firestore. Responde `200` o `503`. Puerto de gestión (`18001`). |
@@ -154,8 +154,9 @@ Respuestas de API Gateway (no siguen el formato común de error; las genera el G
 | Grupo no permitido, o `DRIVER` con un `{id}` que no es el suyo | `403 {"message":"Forbidden"}` |
 | La Lambda falla o supera su tiempo | `500` |
 
-Las llamadas internas de otros microservicios (Asignaciones, Telemetría) van directas a la EC2, sin JWT,
-y no pasan por el authorizer.
+La única llamada interna de otro microservicio es la de Asignaciones a
+`GET /drivers?status=ACTIVE&valid_until=...`. Va directa a la EC2, sin JWT, y no pasa por el authorizer.
+Ningún servicio llama a `GET /drivers/{id}`.
 
 Para verificar el catálogo después de cada despliegue, `scripts/verify-authorizer.sh` pide los tokens de
 los usuarios de prueba a Cognito, llama a todas las rutas por API Gateway y compara cada código con el
@@ -210,10 +211,11 @@ En `/metrics`, las métricas de eventos son:
 **Publicación:**
 - `drivers_events_published_total{event_type}`: eventos publicados y marcados `SENT`.
 - `drivers_events_publish_failures_total{event_type}`: intentos fallidos de publicación en SNS.
-- `drivers_outbox_pending`: eventos que siguen pendientes en Firestore.
+- `drivers_outbox_pending`: eventos que siguen pendientes en Firestore. Se actualiza en cada consulta
+  del publicador, no en cada scrape.
 
 **Consumo SQS:**
-- `drivers_events_consumed_total{event_type, result}`: eventos consumidos con `result = processed`, `duplicate` o `ignored` (documento que no es de conductor, por ejemplo, evento que iba dirigido a vehículs).
+- `drivers_events_consumed_total{event_type, result}`: eventos consumidos con `result = processed`, `duplicate` o `ignored` (documento que no es de conductor, por ejemplo, evento que iba dirigido a vehículos).
 - `drivers_events_dlq_total{event_type, reason}`: eventos enviados o derivados a la DLQ con `reason = invalid_message`, `driver_not_found` o `max_retries`.
 
 ### Publicador del outbox
@@ -232,6 +234,18 @@ este lo publica en menos de `OUTBOX_WAKE_UP_CHECK_MS` (500 ms). Sin avisos, solo
 `OUTBOX_PUBLISH_INTERVAL_MS` (60 s) como respaldo. Si un lote sale lleno y se publicó al menos un
 evento, consulta de nuevo enseguida para vaciar la cola; si no se publicó ninguno (SNS caído), espera
 la consulta de respaldo para no repetir en bucle.
+
+Eventos publicados en `fleetops_driver_events` (todos con el sobre estándar y el message attribute
+`event_type`):
+
+| Evento | Cuándo | `data` |
+| :--- | :--- | :--- |
+| `driver_activated_event` | Registro, alta médica o renovación de documento que deja al conductor `ACTIVE`. | `driver_id`, `full_name`, `email` |
+| `driver_updated_event` | `PUT /drivers/{id}` cambia al menos un dato (también si solo cambia el correo). | `driver_id`, `full_name`, `email` (valores nuevos) |
+| `driver_blocked_event` | Documento vencido o incidente grave sobre un conductor `ACTIVE`. | `driver_id`, `full_name` |
+
+`email` existe para que Notificaciones (G4) mantenga su réplica `driver_id → email` y escriba a los
+conductores; es un dato personal. Los consumidores deben ignorar campos que no conocen.
 
 Si SNS no responde, el evento sigue `PENDING`, suma `attempts` y se intenta de nuevo en la siguiente
 consulta de respaldo. `OutboxSnsOutageIntegrationTest` lo prueba de punta a punta con un SNS simulado caído:
@@ -268,8 +282,8 @@ como la cabecera `Sqs_Msa_ApproximateReceiveCount`.
 una sola transacción de Firestore. Si el `event_id` ya existe, la transacción no escribe nada, así que
 dos entregas del mismo evento no pueden cambiar el conductor dos veces.
 
-`DriverEventListenerLocalStackIntegrationTest` prueba los casos de `document_expired_event` y `document_renewed_event` contra LocalStack y el emulador de
-Firestore.
+`DriverEventListenerLocalStackIntegrationTest` prueba los casos de `document_expired_event`,
+`document_renewed_event` y `severe_incident_reported_event` contra LocalStack y el emulador de Firestore.
 
 ## Firestore
 
@@ -356,7 +370,7 @@ curl -i -X POST http://localhost:8085/drivers/$ID/medical-release -H 'Content-Ty
 docker start conductores_firestore
 ```
 
-Resultado esperado con el emulador detenido: los cuatro responden `503 SERVICE_UNAVAILABLE` en
+Resultado esperado con el emulador detenido: los cinco responden `503 SERVICE_UNAVAILABLE` en
 unos 2 s, `GET /health` responde `503` y el log muestra una línea `ERROR` por petición. Tras
 `docker start`, los endpoints vuelven a `201`/`200` en unos segundos sin reiniciar el servicio.
 El emulador guarda los datos en memoria: los conductores creados antes de `docker stop` ya no
@@ -427,8 +441,8 @@ petición:
   UUID y lo genera si no llega o no es válido. Se devuelve en el encabezado `X-Correlation-Id` de todas
   las respuestas, también en los errores, y es el mismo que se guarda en los eventos del outbox.
 - **Llamadas a Documentación:** `CorrelationIdClientInterceptor` añade `X-Correlation-Id` con el
-  correlation_id de la operación en curso. El cliente de HU-07 debe registrarlo con
-  `RestClient.builder().requestInterceptor(interceptor)`.
+  correlation_id de la operación en curso. `DocumentacionClientConfig` lo registra en el `RestClient`
+  de HU-07.
 - **Sin datos de contacto completos:** `ContactDataMaskingCustomizer` enmascara cualquier email
   (`c***@correo.com`) y teléfono móvil de 10 dígitos (`******4567`) en todos los campos del JSON, incluidos
   `error.message` y `error.stack_trace`, aunque el código los incluya por error. No toca UUIDs, números de
@@ -682,14 +696,19 @@ Cada commit tiene un solo propósito y debe dejar el proyecto compilando con `./
 
 La cola tiene una redrive policy hacia la DLQ con `maxReceiveCount = 3`.
 
-Suscripciones externas (de otros equipos):
+Suscripciones con otros equipos:
 
 | Topic origen | Endpoint | Raw delivery | Filter policy |
 | :--- | :--- | :--- | :--- |
-| `fleetops_document_events` | `fleetops_driver_queue` | ✅ | `{"event_type": ["document_expired_event", "document_renewed_event"]}` |
-| `fleetops_incident_events` | `fleetops_driver_queue` | ✅ | `{"event_type": ["severe_incident_reported_event"]}` |
+| `fleetops_document_events` (Documentación, us-east-2) | `fleetops_driver_queue` | ✅ | `{"event_type": ["document_expired_event", "document_renewed_event"]}` |
+| `fleetops_incident_events` (Incidentes) | `fleetops_driver_queue` | ✅ | `{"event_type": ["severe_incident_reported_event"]}` |
+| `fleetops_driver_events` (nuestro) | `fleetops_document_driver_events_queue` (Documentación, us-east-2) | ✅ | `{"event_type": ["driver_activated_event", "driver_blocked_event", "driver_updated_event"]}` |
 
-> Las suscripciones se crean cuando los topics de Documentación e Incidentes existan.
+La suscripción de la cola de Documentación a nuestro topic **la creamos y la administramos
+nosotros**: una SCP de la organización le bloquea a su cuenta las llamadas a SNS en us-east-1, así
+que no puede crearla, cambiar su filtro ni borrarla. Documentación la confirmó con la `SubscribeURL`.
+Cualquier cambio de filtro o de raw delivery lo piden y se hace desde nuestra cuenta. No la borres
+aunque parezca ajena.
 
 ### Rol IAM de la EC2
 
@@ -759,13 +778,10 @@ Se asignó una Elastic IP a la instancia para que la dirección no cambie al rei
 
 ## Limitaciones conocidas a corregir/implementar en futuro cercano
 
-- No están implementados la integración con Documentación ni el Circuit Breaker: URL del servicio,
-  timeout de 2 s, 5 fallos consecutivos y 30 s con el circuito abierto.
-- Faltan el listado de elegibles, el alta médica y el borrado lógico.
-- Los errores de validación usan códigos y estructura parcialmente distintos a los propuestos en el documento de historias de usuario que tenemos como grupo
-  (`errors[].message` en lugar de `errors[].code`).
-- Las rutas desconocidas (por ejemplo, `/drivres`) devuelven el cuerpo de error por defecto de
-  Spring en lugar del formato común de error (TEC_04). Se puede añadir un formato de error adicional al catalogo en la documentación.
-- `document_number` no se recorta antes de validar/guardar y `document_numbers` no guarda
-  `created_at`.
+- Los puertos `22` y `8085` están abiertos a `0.0.0.0/0` (ver "Security group de la EC2").
+- Las llamadas entre servicios no llevan identidad: Asignaciones llama a `GET /drivers` directo a la
+  EC2 sin token, y nosotros llamamos a Documentación igual.
+- La política TTL de `processed_events` no está activa por el plan Spark de Firebase (ver
+  "Retención de `processed_events`").
+- `document_numbers` no guarda `created_at`.
 - Las fechas se guardan en Firestore como texto ISO 8601, no como timestamps nativos.
