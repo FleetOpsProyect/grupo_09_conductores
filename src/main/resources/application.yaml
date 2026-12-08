@@ -45,7 +45,11 @@ app:
     driver-dlq-url: "${FLEETOPS_DRIVER_DLQ_URL:fleetops_driver_dlq}"
     consumer-enabled: ${FLEETOPS_CONSUMER_ENABLED:true}
   outbox:
-    publish-interval-ms: ${OUTBOX_PUBLISH_INTERVAL_MS:2000}
+    # Tiempo máximo entre consultas a Firestore cuando nadie avisa de eventos nuevos (respaldo para
+    # reintentos y pendientes de antes de un reinicio). Los eventos nuevos se publican al instante.
+    publish-interval-ms: ${OUTBOX_PUBLISH_INTERVAL_MS:60000}
+    # Cada cuánto se revisa en memoria si hay un aviso; no consulta Firestore.
+    wake-up-check-ms: ${OUTBOX_WAKE_UP_CHECK_MS:500}
     batch-size: ${OUTBOX_BATCH_SIZE:50}
     publisher-enabled: ${OUTBOX_PUBLISHER_ENABLED:true}
 
@@ -77,3 +81,11 @@ management:
   endpoint:
     health:
       show-details: never
+      # /health/liveness solo dice si el proceso responde y no consulta Firestore: es el que usa el
+      # healthcheck de Docker cada 30 s, para no gastar la cuota diaria de lecturas de Firestore.
+      # /health/readiness y /health siguen incluyendo Firestore (DEV_06 y verificación del CD).
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,firestore

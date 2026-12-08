@@ -67,7 +67,7 @@ class RegisterDriverServiceTest {
         assertThat(outboxEvent.envelope().source()).isEqualTo("driver");
         assertThat(outboxEvent.envelope().correlationId()).isEqualTo(CORRELATION_ID);
         assertThat(outboxEvent.envelope().data())
-                .isEqualTo(new DriverActivatedPayload(result.getId(), result.getFullName()));
+                .isEqualTo(new DriverActivatedPayload(result.getId(), result.getFullName(), result.getEmail()));
     }
 
     @Test

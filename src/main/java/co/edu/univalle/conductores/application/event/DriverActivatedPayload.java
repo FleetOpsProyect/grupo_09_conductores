@@ -7,6 +7,7 @@ import java.util.UUID;
  *
  * @param driverId identificador del conductor
  * @param fullName nombre completo del conductor
+ * @param email    correo del conductor, para la réplica de destinatarios de Notificaciones (G4)
  */
-public record DriverActivatedPayload(UUID driverId, String fullName) {
+public record DriverActivatedPayload(UUID driverId, String fullName, String email) {
 }

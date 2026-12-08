@@ -13,17 +13,21 @@ import co.edu.univalle.conductores.application.port.out.DriverRepository;
 import co.edu.univalle.conductores.application.port.out.EventMetricsPort;
 import co.edu.univalle.conductores.application.port.out.EventPublisherPort;
 import co.edu.univalle.conductores.application.port.out.OutboxRepositoryPort;
+import co.edu.univalle.conductores.application.port.out.OutboxWakeUpPort;
 import co.edu.univalle.conductores.application.port.out.ProcessedEventRepositoryPort;
 import co.edu.univalle.conductores.application.service.GetDriverService;
 import co.edu.univalle.conductores.application.service.ListDriverService;
 import co.edu.univalle.conductores.application.service.ListValidDriversService;
 import co.edu.univalle.conductores.application.service.OutboxPublisher;
+import co.edu.univalle.conductores.application.service.OutboxWakeUpDriverRepository;
+import co.edu.univalle.conductores.application.service.OutboxWakeUpProcessedEventRepository;
 import co.edu.univalle.conductores.application.service.ProcessDriverEventService;
 import co.edu.univalle.conductores.application.service.RegisterDriverService;
 import co.edu.univalle.conductores.application.service.ReleaseMedicalBlockService;
 import co.edu.univalle.conductores.application.service.UpdateDriverService;
 import java.time.Clock;
 import java.time.ZoneId;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -46,13 +50,15 @@ public class DriverServiceConfig {
     /**
      * Caso de uso de registro.
      *
-     * @param repository repositorio de conductores
-     * @param clock      reloj del proyecto
+     * @param repository   repositorio de conductores
+     * @param outboxWakeUp aviso al publicador del outbox, si está activo
+     * @param clock        reloj del proyecto
      * @return implementación de RegisterDriver
      */
     @Bean
-    public RegisterDriver registerDriver(DriverRepository repository, Clock clock) {
-        return new RegisterDriverService(repository, clock);
+    public RegisterDriver registerDriver(
+            DriverRepository repository, ObjectProvider<OutboxWakeUpPort> outboxWakeUp, Clock clock) {
+        return new RegisterDriverService(wakingUpOutbox(repository, outboxWakeUp), clock);
     }
 
     /**
@@ -93,25 +99,29 @@ public class DriverServiceConfig {
     /**
      * Caso de uso de actualización.
      *
-     * @param repository repositorio de conductores
-     * @param clock      reloj del proyecto
+     * @param repository   repositorio de conductores
+     * @param outboxWakeUp aviso al publicador del outbox, si está activo
+     * @param clock        reloj del proyecto
      * @return implementación de UpdateDriver
      */
     @Bean
-    public UpdateDriver updateDriver(DriverRepository repository, Clock clock) {
-        return new UpdateDriverService(repository, clock);
+    public UpdateDriver updateDriver(
+            DriverRepository repository, ObjectProvider<OutboxWakeUpPort> outboxWakeUp, Clock clock) {
+        return new UpdateDriverService(wakingUpOutbox(repository, outboxWakeUp), clock);
     }
 
     /**
      * Caso de uso de registro de alta médica.
      *
-     * @param repository repositorio de conductores
-     * @param clock      reloj del proyecto
+     * @param repository   repositorio de conductores
+     * @param outboxWakeUp aviso al publicador del outbox, si está activo
+     * @param clock        reloj del proyecto
      * @return implementación de ReleaseMedicalBlock
      */
     @Bean
-    public ReleaseMedicalBlock releaseMedicalBlock(DriverRepository repository, Clock clock) {
-        return new ReleaseMedicalBlockService(repository, clock);
+    public ReleaseMedicalBlock releaseMedicalBlock(
+            DriverRepository repository, ObjectProvider<OutboxWakeUpPort> outboxWakeUp, Clock clock) {
+        return new ReleaseMedicalBlockService(wakingUpOutbox(repository, outboxWakeUp), clock);
     }
 
     /**
@@ -134,6 +144,7 @@ public class DriverServiceConfig {
      *
      * @param processedEventRepository repositorio que aplica cada evento una sola vez
      * @param consumerMetrics          métricas de consumo
+     * @param outboxWakeUp             aviso al publicador del outbox, si está activo
      * @param clock                    reloj de la aplicación
      * @return implementación de ProcessDriverEvent
      */
@@ -141,7 +152,23 @@ public class DriverServiceConfig {
     public ProcessDriverEvent processDriverEvent(
             ProcessedEventRepositoryPort processedEventRepository,
             ConsumerMetricsPort consumerMetrics,
+            ObjectProvider<OutboxWakeUpPort> outboxWakeUp,
             Clock clock) {
-        return new ProcessDriverEventService(processedEventRepository, consumerMetrics, clock);
+        return new ProcessDriverEventService(
+                new OutboxWakeUpProcessedEventRepository(processedEventRepository, lazy(outboxWakeUp)),
+                consumerMetrics, clock);
+    }
+
+    private static DriverRepository wakingUpOutbox(
+            DriverRepository repository, ObjectProvider<OutboxWakeUpPort> outboxWakeUp) {
+        return new OutboxWakeUpDriverRepository(repository, lazy(outboxWakeUp));
+    }
+
+    /**
+     * Resolves the publisher on each notice: it does not exist when {@code app.outbox.publisher-enabled}
+     * is false, and then the notice does nothing.
+     */
+    private static OutboxWakeUpPort lazy(ObjectProvider<OutboxWakeUpPort> outboxWakeUp) {
+        return () -> outboxWakeUp.ifAvailable(OutboxWakeUpPort::pendingEventsStored);
     }
 }

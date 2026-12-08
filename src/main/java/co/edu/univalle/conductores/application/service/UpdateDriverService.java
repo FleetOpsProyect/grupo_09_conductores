@@ -57,7 +57,7 @@ public class UpdateDriverService implements UpdateDriver {
                 now,
                 "driver",
                 correlationId,
-                new DriverUpdatedPayload(driver.getId(), driver.getFullName()));
+                new DriverUpdatedPayload(driver.getId(), driver.getFullName(), driver.getEmail()));
         repository.updateWithOutbox(driver, OutboxEvent.pending(envelope));
         return driver;
     }

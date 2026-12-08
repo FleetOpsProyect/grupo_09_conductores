@@ -106,7 +106,7 @@ public class ProcessDriverEventService implements ProcessDriverEvent {
      */
     private OutboxEvent activatedEvent(Driver driver, UUID correlationId) {
         return pendingEvent(DriverEventType.DRIVER_ACTIVATED,
-                new DriverActivatedPayload(driver.getId(), driver.getFullName()), correlationId);
+                new DriverActivatedPayload(driver.getId(), driver.getFullName(), driver.getEmail()), correlationId);
     }
 
     private <T> OutboxEvent pendingEvent(DriverEventType type, T payload, UUID correlationId) {

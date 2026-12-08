@@ -42,7 +42,7 @@ public class RegisterDriverService implements RegisterDriver {
                 now,
                 "driver",
                 command.correlationId(),
-                new DriverActivatedPayload(driver.getId(), driver.getFullName()));
+                new DriverActivatedPayload(driver.getId(), driver.getFullName(), driver.getEmail()));
 
         repository.createWithUniquenessAndOutbox(driver, OutboxEvent.pending(envelope));
         return driver;

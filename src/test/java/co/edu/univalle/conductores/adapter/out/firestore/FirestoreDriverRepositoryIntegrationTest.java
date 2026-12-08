@@ -439,7 +439,7 @@ class FirestoreDriverRepositoryIntegrationTest extends BaseIntegrationTest {
                 driver.getUpdatedAt(),
                 "driver",
                 UUID.randomUUID(),
-                new DriverUpdatedPayload(driver.getId(), driver.getFullName()));
+                new DriverUpdatedPayload(driver.getId(), driver.getFullName(), driver.getEmail()));
         return OutboxEvent.pending(envelope);
     }
 
@@ -456,7 +456,7 @@ class FirestoreDriverRepositoryIntegrationTest extends BaseIntegrationTest {
                 driver.getCreatedAt(),
                 "driver",
                 UUID.randomUUID(),
-                new DriverActivatedPayload(driver.getId(), driver.getFullName()));
+                new DriverActivatedPayload(driver.getId(), driver.getFullName(), driver.getEmail()));
 
         return OutboxEvent.pending(envelope);
     }

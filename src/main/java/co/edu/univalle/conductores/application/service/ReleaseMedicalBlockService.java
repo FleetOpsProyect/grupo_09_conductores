@@ -52,7 +52,7 @@ public class ReleaseMedicalBlockService implements ReleaseMedicalBlock {
                     now,
                     "driver",
                     correlationId,
-                    new DriverActivatedPayload(driver.getId(), driver.getFullName()));
+                    new DriverActivatedPayload(driver.getId(), driver.getFullName(), driver.getEmail()));
             return OutboxEvent.pending(envelope);
         });
     }
