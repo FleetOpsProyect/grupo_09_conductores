@@ -138,7 +138,7 @@ class ProcessDriverEventServiceTest {
         assertThat(repository.outbox.envelope().eventType()).isEqualTo(DriverEventType.DRIVER_ACTIVATED.value());
         assertThat(repository.outbox.envelope().correlationId()).isEqualTo(CORRELATION_ID);
         assertThat(repository.outbox.envelope().data())
-                .isEqualTo(new DriverActivatedPayload(DRIVER_ID, driver.getFullName()));
+                .isEqualTo(new DriverActivatedPayload(DRIVER_ID, driver.getFullName(), driver.getEmail()));
         verify(consumerMetrics).recordConsumed(ProcessDriverEventService.DOCUMENT_RENEWED_EVENT, "processed");
     }
 

@@ -137,7 +137,8 @@ class UpdateDriverServiceTest {
         assertThat(envelope.source()).isEqualTo("driver");
         assertThat(envelope.correlationId()).isEqualTo(correlationId);
         assertThat(envelope.occurredAt()).isEqualTo(OffsetDateTime.now(CLOCK));
-        assertThat(envelope.data()).isEqualTo(new DriverUpdatedPayload(driver.getId(), "Carlos A. Pérez"));
+        assertThat(envelope.data())
+                .isEqualTo(new DriverUpdatedPayload(driver.getId(), "Carlos A. Pérez", "carlos@correo.com"));
         assertThat(captor.getValue().status()).isEqualTo(OutboxEvent.Status.PENDING);
         assertThat(driver.getUpdatedAt()).isEqualTo(OffsetDateTime.now(CLOCK));
     }
@@ -203,6 +204,18 @@ class UpdateDriverServiceTest {
 
     private UpdateDriverService service() {
         return new UpdateDriverService(repository, CLOCK);
+    }
+
+    @Test
+    void emailOnlyChangeSavesDriverUpdatedEventWithTheNewEmail() {
+        Driver driver = driverWithPhone("3001234567");
+
+        service().update(driver.getId(), new UpdateDriver.Command("Carlos Pérez", "nuevo@correo.com", "3001234567"));
+
+        ArgumentCaptor<OutboxEvent> captor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(repository).updateWithOutbox(same(driver), captor.capture());
+        assertThat(captor.getValue().envelope().data())
+                .isEqualTo(new DriverUpdatedPayload(driver.getId(), "Carlos Pérez", "nuevo@correo.com"));
     }
 
     private Driver driverWithPhone(String phone) {

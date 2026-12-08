@@ -495,7 +495,7 @@ class FirestoreDriverAdapterTest {
                 DRIVER.getCreatedAt(),
                 "driver",
                 UUID.randomUUID(),
-                new DriverActivatedPayload(DRIVER.getId(), DRIVER.getFullName()));
+                new DriverActivatedPayload(DRIVER.getId(), DRIVER.getFullName(), DRIVER.getEmail()));
 
         return OutboxEvent.pending(envelope);
     }

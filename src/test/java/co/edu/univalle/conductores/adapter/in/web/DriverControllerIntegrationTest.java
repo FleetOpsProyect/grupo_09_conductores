@@ -793,6 +793,7 @@ class DriverControllerIntegrationTest extends BaseIntegrationTest {
         assertThat(payload.get("correlation_id").asText()).isEqualTo(correlationId.toString());
         assertThat(payload.get("data").get("driver_id").asText()).isEqualTo(id);
         assertThat(payload.get("data").get("full_name").asText()).isEqualTo("Carlos A. Pérez");
+        assertThat(payload.get("data").get("email").asText()).isEqualTo("carlos@correo.com");
     }
 
     @Test
@@ -988,6 +989,7 @@ class DriverControllerIntegrationTest extends BaseIntegrationTest {
         JsonNode data = MAPPER.readTree(events.get(0).getString("payload")).get("data");
         assertThat(data.get("driver_id").asText()).isEqualTo(driverId);
         assertThat(data.get("full_name").asText()).isEqualTo("Carlos Pérez");
+        assertThat(data.get("email").asText()).isEqualTo("carlos@correo.com");
     }
 
     @Test

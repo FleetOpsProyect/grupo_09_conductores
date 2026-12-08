@@ -82,7 +82,7 @@ class ReleaseMedicalBlockServiceTest {
         assertThat(returnedEvent.envelope().source()).isEqualTo("driver");
         assertThat(returnedEvent.envelope().correlationId()).isEqualTo(CORRELATION_ID);
         assertThat(returnedEvent.envelope().data())
-                .isEqualTo(new DriverActivatedPayload(result.getId(), result.getFullName()));
+                .isEqualTo(new DriverActivatedPayload(result.getId(), result.getFullName(), result.getEmail()));
 
         verify(repository).releaseMedical(eq(DRIVER_ID), eq("Apto médico otorgado"), eq(EXPECTED_NOW), any());
         verifyNoMoreInteractions(repository);

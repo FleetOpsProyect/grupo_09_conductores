@@ -7,6 +7,7 @@ import java.util.UUID;
  *
  * @param driverId identificador del conductor
  * @param fullName nombre completo del conductor, ya con el valor nuevo
+ * @param email    correo del conductor, ya con el valor nuevo
  */
-public record DriverUpdatedPayload(UUID driverId, String fullName) {
+public record DriverUpdatedPayload(UUID driverId, String fullName, String email) {
 }
