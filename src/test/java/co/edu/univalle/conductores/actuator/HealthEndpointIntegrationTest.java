@@ -28,6 +28,14 @@ class HealthEndpointIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
+    void livenessAndReadinessReturnOkWhenFirestoreIsAvailable() {
+        assertThat(client(managementPort).get().uri("/health/liveness").retrieve().toEntity(String.class)
+                .getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(client(managementPort).get().uri("/health/readiness").retrieve().toEntity(String.class)
+                .getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
     void healthIsNotServedOnTheApiPort() {
         ResponseEntity<String> response = client(apiPort).get().uri("/health").retrieve().toEntity(String.class);
 
