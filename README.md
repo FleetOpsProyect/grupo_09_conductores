@@ -186,7 +186,7 @@ esperado. Los casos de servicios son opcionales y usan tokens ya emitidos, porqu
 
 ```bash
 export API='<Invoke URL del stage>' CLIENT_ID='<app client id>' TEST_PASSWORD='<contraseña>'
-export EC2_URL='http://<elastic-ip>:8085'   # opcional: comprueba también una llamada interna
+export DIRECT_URL='https://fleetops-conductores.duckdns.org'  # opcional: la llamada directa debe dar 403
 export M2M_TOKEN='<access token de svc-asignaciones>'            # opcional: servicio con el scope
 export M2M_NO_SCOPE_TOKEN='<access token de svc-conductores>'    # opcional: servicio sin el scope
 ./scripts/verify-authorizer.sh
@@ -440,8 +440,8 @@ HTTP (modelo pull). Así no se instala en producción más de lo necesario.
 | Grafana 13.3.1 | Máquina local, `observability/docker-compose.yml` | `13000` | Dashboards |
 
 Los puertos no estándar siguen la recomendación de OWASP. Las métricas del servicio están en
-el puerto de gestión `18001`, no en el `8085` de la API: el `8085` puede ser público
-sin exponer las métricas.
+el puerto de gestión `18001`, no en el `8085` de la API, así que la API y las métricas se exponen por
+separado.
 
 ### Logs en JSON y correlation_id (TEC_03)
 
@@ -783,14 +783,30 @@ perfil de instancia (rol IAM).
 | Puerto | Protocolo | Fuente | Nota |
 | :--- | :--- | :--- | :--- |
 | 22 | TCP | `0.0.0.0/0` | SSH del workflow CD y del equipo. Excepción documentada: las IPs de GitHub Actions cambian |
-| 8085 | TCP | `0.0.0.0/0` | **Limitación**: API Gateway llega sin VPC Link, así que no se puede limitar a su origen |
+| 80 | TCP | `0.0.0.0/0` | nginx: redirige a HTTPS y permite que certbot renueve el certificado |
+| 443 | TCP | `0.0.0.0/0` | nginx con HTTPS. API Gateway llega sin VPC Link, así que no se puede limitar a su origen |
 | 18001 | TCP | Mi IP | Métricas y salud del servicio, para el Prometheus local (DEV_08) |
 | 19100 | TCP | Mi IP | node_exporter, para el Prometheus local (DEV_08) |
 | 18080 | TCP | Mi IP | cAdvisor, para el Prometheus local (DEV_08) |
 
-Las reglas de 22 y 8085 están abiertas a Internet y son limitaciones conocidas; las de métricas solo
-admiten la IP de quien monitorea. Para cerrar el 8085 hace falta un
-VPC Link entre API Gateway y la EC2; para cerrar el 22, desplegar con AWS Systems Manager en vez de SSH.
+El `8085` no tiene regla y el contenedor solo lo publica en `127.0.0.1`: la API entra únicamente por
+nginx. La regla de 22 está abierta a Internet y es una limitación conocida; para cerrarla habría que
+desplegar con AWS Systems Manager en vez de SSH. Las de métricas solo admiten la IP de quien monitorea.
+
+### HTTPS con nginx y header secreto
+
+API Gateway llama a `https://fleetops-conductores.duckdns.org`. En la EC2, nginx termina TLS con un
+certificado de Let's Encrypt (certbot, renovación automática) y reenvía a `http://127.0.0.1:8085`.
+
+Como el 443 está abierto a Internet, nginx rechaza con `403` toda petición que no traiga el header
+`x-origin-secret`. Solo API Gateway lo agrega, en la configuración de las integraciones de Conductores
+(`overwrite:header.x-origin-secret`). Así, quien llame directo al dominio no se salta el authorizer,
+aunque tenga un token válido. El secreto está en la config de nginx
+(`/etc/nginx/conf.d/microservicio.conf`) y en las integraciones del Gateway, nunca en el repositorio.
+
+Para rotarlo: primero se cambia en las integraciones del Gateway y después en nginx
+(`sudo nginx -t && sudo systemctl reload nginx`). Entre un paso y otro, las peticiones del Gateway
+reciben `403`.
 
 ### Elastic IP
 
@@ -807,9 +823,9 @@ Se asignó una Elastic IP a la instancia para que la dirección no cambie al rei
 
 ## Limitaciones conocidas a corregir/implementar en futuro cercano
 
-- Los puertos `22` y `8085` están abiertos a `0.0.0.0/0` (ver "Security group de la EC2").
-- Las llamadas entre servicios no llevan identidad: Asignaciones llama a `GET /drivers` directo a la
-  EC2 sin token, y nosotros llamamos a Documentación igual.
+- El puerto `22` está abierto a `0.0.0.0/0` (ver "Security group de la EC2").
+- El servicio no valida el JWT: confía en el authorizer de API Gateway y en el header secreto de nginx.
+  Si el secreto se filtra, quien lo tenga se salta el authorizer hasta que se rote.
 - La política TTL de `processed_events` no está activa por el plan Spark de Firebase (ver
   "Retención de `processed_events`").
 - `document_numbers` no guarda `created_at`.

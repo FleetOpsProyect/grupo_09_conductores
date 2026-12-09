@@ -22,7 +22,8 @@ services:
     env_file:
       - .env
     ports:
-      - "${SERVER_PORT:-8085}:8085"
+      # Solo en loopback: el tráfico de la API entra por nginx (443) en la misma EC2, nunca directo.
+      - "127.0.0.1:${SERVER_PORT:-8085}:8085"
       # Puerto de gestión (Actuator): /health, /metrics e /info, separado del de la API.
       - "18001:18001"
     volumes:
