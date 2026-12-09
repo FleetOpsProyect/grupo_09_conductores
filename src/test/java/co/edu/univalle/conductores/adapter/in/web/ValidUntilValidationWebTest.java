@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
+import co.edu.univalle.conductores.config.SecurityConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -32,7 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Pruebas de controlador para la validación de {@code valid_until} en GET /drivers (HU07-1).
  */
 @WebMvcTest(DriverController.class)
-@Import({ JsonFieldNameResolver.class, CorrelationIdFilter.class })
+@Import({ JsonFieldNameResolver.class, CorrelationIdFilter.class, SecurityConfig.class })
 class ValidUntilValidationWebTest {
 
     private static final ZoneId BOGOTA = ZoneId.of("America/Bogota");

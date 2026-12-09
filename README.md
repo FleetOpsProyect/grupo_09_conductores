@@ -57,6 +57,10 @@ Toda la configuración llega por variables de entorno (DEV_04). La columna **Loc
 | `M2M_CLIENT_SECRET` | Secreto de ese app client. Obligatorio si hay `M2M_CLIENT_ID`. Nunca se sube al repositorio. | vacía | secreto entregado por el dueño del API Gateway | Implementada |
 | `M2M_TOKEN_URL` | Endpoint `/oauth2/token` del dominio de Cognito. Obligatorio si hay `M2M_CLIENT_ID`. | `https://us-east-1dqalptb23.auth.us-east-1.amazoncognito.com/oauth2/token` | igual | Implementada |
 | `M2M_TOKEN_TIMEOUT_MS` | Timeout de la petición del token a Cognito. | `2000` (2 s) | `2000` (2 s) | Implementada |
+| `SECURITY_ENABLED` | Valida en el servicio el JWT de Cognito de cada petición (ver "Autenticación y roles"). `false` deja la API abierta y avisa en el log; solo para desarrollo. | `false` | `true` (valor por defecto) | Implementada |
+| `SECURITY_ISSUER_URI` | Emisor del user pool; de ahí sale la URL del JWKS. | `https://cognito-idp.us-east-1.amazonaws.com/us-east-1_dQAlPTB23` (valor por defecto) | igual | Implementada |
+| `SECURITY_USER_CLIENT_IDS` | App clients de personas aceptados en el `aud` del ID token, separados por comas. | `2o56a6s9hml2mv078c983mqt5n` (valor por defecto) | igual | Implementada |
+| `SECURITY_SERVICE_CLIENT_IDS` | App clients de servicios aceptados en el `client_id` del access token, separados por comas. Misma lista que `M2M_CLIENT_IDS` del authorizer. Vacía: los tokens de servicio reciben `401`. | vacía | la de `M2M_CLIENT_IDS` | Implementada |
 | `DOCUMENTACION_TIMEOUT_MS` | Timeout hacia Documentación. | `2000` (2 s) | `2000` (2 s) | Implementada (HU-07) |
 | `CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES` | Fallos consecutivos para abrir el Circuit Breaker. | `5` | `5` | Implementada (HU-07) |
 | `CIRCUIT_BREAKER_WAIT_DURATION_MS` | Espera con el circuito abierto. | `30000` (30 s) | `30000` (30 s) | Implementada (HU-07) |
@@ -131,7 +135,7 @@ Nota: se fija `localstack/localstack:4.14.0` (última imagen Community); el tag 
 
 ### Autenticación y roles
 
-El servicio no valida tokens ni roles. Lo hace el authorizer `fleetops-authorizer` (Lambda) del HTTP
+La autorización (quién puede hacer qué) la hace el authorizer `fleetops-authorizer` (Lambda) del HTTP
 API `fleetops-api` en API Gateway, antes de que la petición llegue a la EC2. Acepta dos tipos de token
 de Cognito y nunca los mezcla:
 
@@ -173,6 +177,28 @@ Respuestas de API Gateway (no siguen el formato común de error; las genera el G
 | Grupo no permitido, o `DRIVER` con un `{id}` que no es el suyo | `403 {"message":"Forbidden"}` |
 | Access token de servicio sin el scope de la ruta, o de un app client no registrado | `403 {"message":"Forbidden"}` |
 | La Lambda falla o supera su tiempo | `500` |
+
+Además, el servicio **autentica** cada petición por su cuenta (`SECURITY_ENABLED`, activo por defecto),
+como segundo candado por si alguien llega a la EC2 sin pasar por el Gateway. Con Spring Security
+(resource server) verifica la firma RS256 contra el JWKS del pool, el emisor y la expiración, y acepta
+los mismos dos tipos de token que el authorizer: ID token con `aud` en `SECURITY_USER_CLIENT_IDS`, o
+access token con `client_id` en `SECURITY_SERVICE_CLIENT_IDS`. Como el authorizer, lee el token con o
+sin el prefijo `Bearer `. **No repite los permisos** por grupo, scope ni "el conductor solo ve lo suyo":
+duplicarlos obligaría a mantener las reglas en dos lugares. Actuator (puerto de gestión), Swagger y
+`/error` no piden token. El JWKS se descarga con el primer token y queda en caché.
+
+Respuestas del servicio, en el formato de error común (solo se ven si la petición pasó el Gateway, o si
+llegó directo a la EC2):
+
+| Caso | Respuesta |
+| :--- | :--- |
+| Sin token, o token inválido, vencido, de otro pool o de un app client no aceptado | `401 UNAUTHORIZED`, con `WWW-Authenticate: Bearer` |
+| No se pudo descargar el JWKS de Cognito (3 s de timeout) | `503 AUTH_UNAVAILABLE` |
+
+El log registra el motivo del rechazo, nunca el token. Si tras un despliegue todo responde `401`,
+revisa `SECURITY_SERVICE_CLIENT_IDS` (llamadas de servicios) y el emisor en el log de arranque
+(`Security enabled: ...`); para salir del paso, `SECURITY_ENABLED=false` y
+`docker compose -f docker-compose.prod.yml up -d backend` reabren la API sin otro despliegue.
 
 La única llamada de otro microservicio es la de Asignaciones a
 `GET /drivers?status=ACTIVE&valid_until=...`. Lo recomendado es que pase por API Gateway con el access
@@ -801,7 +827,8 @@ certificado de Let's Encrypt (certbot, renovación automática) y reenvía a `ht
 Como el 443 está abierto a Internet, nginx rechaza con `403` toda petición que no traiga el header
 `x-origin-secret`. Solo API Gateway lo agrega, en la configuración de las integraciones de Conductores
 (`overwrite:header.x-origin-secret`). Así, quien llame directo al dominio no se salta el authorizer,
-aunque tenga un token válido. El secreto está en la config de nginx
+aunque tenga un token válido. Detrás de nginx, el servicio además exige un JWT válido de Cognito (ver
+"Autenticación y roles"). El secreto está en la config de nginx
 (`/etc/nginx/conf.d/microservicio.conf`) y en las integraciones del Gateway, nunca en el repositorio.
 
 Para rotarlo: primero se cambia en las integraciones del Gateway y después en nginx
@@ -843,8 +870,10 @@ Se asignó una Elastic IP a la instancia para que la dirección no cambie al rei
 ## Limitaciones conocidas a corregir/implementar en futuro cercano
 
 - El puerto `22` está abierto a `0.0.0.0/0` (ver "Security group de la EC2").
-- El servicio no valida el JWT: confía en el authorizer de API Gateway y en el header secreto de nginx.
-  Si el secreto se filtra, quien lo tenga se salta el authorizer hasta que se rote.
+- El servicio autentica el JWT pero no repite los permisos del authorizer: quien tenga el secreto de
+  nginx y un token válido cualquiera (por ejemplo, el de un `DRIVER`) puede llamar directo a la EC2 y
+  saltarse las reglas por grupo, scope y "solo lo suyo". Un token revocado se acepta hasta que vence,
+  porque la validación es local.
 - La política TTL de `processed_events` no está activa por el plan Spark de Firebase (ver
   "Retención de `processed_events`").
 - `document_numbers` no guarda `created_at`.

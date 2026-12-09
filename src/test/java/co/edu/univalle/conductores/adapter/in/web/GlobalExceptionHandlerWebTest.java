@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
+import co.edu.univalle.conductores.config.SecurityConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,7 +45,7 @@ import tools.jackson.databind.json.JsonMapper;
  * persistence unavailable (TEC_04-4).
  */
 @WebMvcTest(DriverController.class)
-@Import(JsonFieldNameResolver.class)
+@Import({ JsonFieldNameResolver.class, SecurityConfig.class })
 @ExtendWith(OutputCaptureExtension.class)
 class GlobalExceptionHandlerWebTest {
 

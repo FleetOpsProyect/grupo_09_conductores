@@ -77,8 +77,8 @@ public class DriverController {
     /** Role rule of the routes that only FLEET_ADMIN can call through API Gateway. */
     static final String FLEET_ADMIN_ONLY = """
             **Roles:** por API Gateway solo el grupo FLEET_ADMIN (Administrador de Flota). Lo aplica \
-            el authorizer del Gateway; el servicio no valida roles. Las llamadas internas de otros \
-            microservicios llegan directas a la EC2, sin JWT, y no pasan por el authorizer.""";
+            el authorizer del Gateway. El servicio solo comprueba que el token de Cognito sea válido \
+            (401 UNAUTHORIZED si no lo es); no repite los permisos por grupo.""";
 
     /** 401 returned by API Gateway, not by the service. */
     static final String GATEWAY_401 = """
@@ -173,13 +173,14 @@ public class DriverController {
         description = """
             Devuelve el conductor con su status actual. Un conductor inactivo \
             (INACTIVE_EXPIRED_DOCUMENTS o MEDICAL_HOLD_INCIDENT) se devuelve con 200, no con 404. \
-            Las llamadas internas de otros microservicios, sin JWT, reciben la misma respuesta.
+            Los servicios con el scope fleetops-conductores/read reciben la misma respuesta.
 
             **Roles (HU-03, regla "solo el propio"):** por API Gateway, FLEET_ADMIN consulta \
             cualquier id; DRIVER solo el suyo, es decir, cuando el claim custom:driver_id de su ID \
             token es igual al {id} de la ruta. Lo aplica el authorizer del Gateway: si el id no es el \
             suyo o el token no trae custom:driver_id, responde 403 sin que la petición llegue al \
-            servicio, así que la respuesta no revela si ese id existe. El servicio no valida roles.""")
+            servicio, así que la respuesta no revela si ese id existe. El servicio solo comprueba que \
+            el token de Cognito sea válido.""")
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "Conductor encontrado"),
         @ApiResponse(responseCode = "401", description = GATEWAY_401,

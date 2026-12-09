@@ -15,6 +15,7 @@ import co.edu.univalle.conductores.application.port.in.ReleaseMedicalBlock;
 import co.edu.univalle.conductores.application.port.in.UpdateDriver;
 import co.edu.univalle.conductores.domain.Driver;
 import java.time.OffsetDateTime;
+import co.edu.univalle.conductores.config.SecurityConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -35,7 +36,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Logs en JSON con nivel, ruta HTTP y correlation_id, sin datos de contacto completos (TEC_03).
  */
 @WebMvcTest(DriverController.class)
-@Import(JsonFieldNameResolver.class)
+@Import({ JsonFieldNameResolver.class, SecurityConfig.class })
 @ExtendWith(OutputCaptureExtension.class)
 class StructuredLoggingWebTest {
 

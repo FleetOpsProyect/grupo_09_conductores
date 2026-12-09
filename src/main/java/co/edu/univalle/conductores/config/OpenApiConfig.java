@@ -35,12 +35,18 @@ public class OpenApiConfig {
                                 servicio. Sin encabezado Authorization responde 401; con un token \
                                 inválido o expirado, o con un grupo no permitido, responde 403. Esas \
                                 respuestas las genera el Gateway con el cuerpo {"message": ...} y no \
-                                siguen el formato común de error. El servicio no valida roles.
+                                siguen el formato común de error. Los servicios usan un access token \
+                                (client_credentials) y se autorizan por scope.
 
-                                Permisos: FLEET_ADMIN puede usar todas las rutas de conductores; DRIVER \
-                                solo GET /drivers/{id} con su propio id (custom:driver_id); los demás \
-                                grupos no tienen acceso. Las llamadas internas de otros microservicios \
-                                llegan directas a la EC2, sin JWT, y no pasan por el authorizer.
+                                Además, el servicio autentica cada petición: exige un ID token o un \
+                                access token válido de Cognito y, si no lo hay, responde 401 \
+                                UNAUTHORIZED en el formato común. No repite los permisos por grupo o \
+                                scope, que aplica el Gateway.
+
+                                Permisos: FLEET_ADMIN puede usar todas las rutas de conductores; \
+                                MANAGEMENT solo GET /drivers; DRIVER solo GET /drivers/{id} con su propio \
+                                id (custom:driver_id); los demás grupos no tienen acceso. Los servicios con el scope \
+                                fleetops-conductores/read pueden usar GET /drivers y GET /drivers/{id}.
 
                                 Trazabilidad: todas las rutas aceptan el encabezado opcional \
                                 X-Correlation-Id (UUID). Si no llega o no es un UUID válido, el \
