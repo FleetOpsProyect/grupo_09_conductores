@@ -128,22 +128,37 @@ Nota: se fija `localstack/localstack:4.14.0` (última imagen Community); el tag 
 ### Autenticación y roles
 
 El servicio no valida tokens ni roles. Lo hace el authorizer `fleetops-authorizer` (Lambda) del HTTP
-API `fleetops-api` en API Gateway, antes de que la petición llegue a la EC2:
+API `fleetops-api` en API Gateway, antes de que la petición llegue a la EC2. Acepta dos tipos de token
+de Cognito y nunca los mezcla:
 
-- Verifica el **ID token** de Cognito: firma RS256, emisor, audiencia (`APP_CLIENT_ID`), expiración y
-  `token_use = id`.
-- Busca la ruta en un catálogo de grupos de Cognito permitidos. Una ruta que no está en el catálogo se
-  rechaza.
+- **Personas, con ID token:** verifica firma RS256, emisor, audiencia (`APP_CLIENT_ID`), expiración y
+  `token_use = id`, y autoriza por los grupos de Cognito del usuario.
+- **Servicios, con access token** del flujo OAuth2 `client_credentials`: verifica firma, emisor,
+  expiración, `token_use = access` y que el `client_id` sea uno de los app clients de servicio
+  (`M2M_CLIENT_IDS`). Autoriza por el scope del token, no por grupos.
 
-| Ruta | Grupos permitidos |
-| :--- | :--- |
-| `POST /drivers` | `FLEET_ADMIN` |
-| `GET /drivers` (con o sin `valid_until`) | `FLEET_ADMIN` |
-| `GET /drivers/{id}` | `FLEET_ADMIN`; `DRIVER` solo si su `custom:driver_id` es igual al `{id}` |
-| `PUT /drivers/{id}` | `FLEET_ADMIN` |
-| `POST /drivers/{id}/medical-release` | `FLEET_ADMIN` |
+Una ruta que no está en el catálogo del tipo de token se rechaza.
 
-Los grupos `EMPLOYEE`, `MAINTENANCE_TECHNICIAN` y `MANAGEMENT` no tienen acceso a estas rutas.
+| Ruta | Personas (grupos) | Servicios (scope) |
+| :--- | :--- | :--- |
+| `POST /drivers` | `FLEET_ADMIN` | — |
+| `GET /drivers` (con o sin `valid_until`) | `FLEET_ADMIN`, `MANAGEMENT` | `fleetops-conductores/read` |
+| `GET /drivers/{id}` | `FLEET_ADMIN`; `DRIVER` solo si su `custom:driver_id` es igual al `{id}` | `fleetops-conductores/read` |
+| `PUT /drivers/{id}` | `FLEET_ADMIN` | — |
+| `POST /drivers/{id}/medical-release` | `FLEET_ADMIN` | — |
+
+Los grupos `EMPLOYEE` y `MAINTENANCE_TECHNICIAN` no tienen acceso a estas rutas. Hoy tienen el scope
+`fleetops-conductores/read` los app clients `svc-asignaciones` y `svc-telemetria`.
+
+Un servicio pide su token así (el secreto de su app client se entrega a cada equipo por privado):
+
+```bash
+curl -s -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials \
+  https://us-east-1dqalptb23.auth.us-east-1.amazoncognito.com/oauth2/token
+```
+
+El token dura 12 horas y Cognito cobra cada emisión, así que el servicio debe guardarlo en memoria y
+reutilizarlo hasta poco antes de que venza, en vez de pedir uno por llamada.
 
 Respuestas de API Gateway (no siguen el formato común de error; las genera el Gateway):
 
@@ -152,19 +167,24 @@ Respuestas de API Gateway (no siguen el formato común de error; las genera el G
 | Sin encabezado `Authorization` | `401 {"message":"Unauthorized"}` |
 | Token inválido, alterado o expirado | `403 {"message":"Forbidden"}` |
 | Grupo no permitido, o `DRIVER` con un `{id}` que no es el suyo | `403 {"message":"Forbidden"}` |
+| Access token de servicio sin el scope de la ruta, o de un app client no registrado | `403 {"message":"Forbidden"}` |
 | La Lambda falla o supera su tiempo | `500` |
 
-La única llamada interna de otro microservicio es la de Asignaciones a
-`GET /drivers?status=ACTIVE&valid_until=...`. Va directa a la EC2, sin JWT, y no pasa por el authorizer.
-Ningún servicio llama a `GET /drivers/{id}`.
+La única llamada de otro microservicio es la de Asignaciones a
+`GET /drivers?status=ACTIVE&valid_until=...`. Lo recomendado es que pase por API Gateway con el access
+token de `svc-asignaciones`. Mientras migra, puede seguir usando el ID token de un usuario de prueba con
+grupo `FLEET_ADMIN`: el authorizer conserva intacta la autorización por grupos. Ningún servicio llama a
+`GET /drivers/{id}`.
 
 Para verificar el catálogo después de cada despliegue, `scripts/verify-authorizer.sh` pide los tokens de
 los usuarios de prueba a Cognito, llama a todas las rutas por API Gateway y compara cada código con el
-esperado:
+esperado. Los casos de servicios son opcionales y usan tokens ya emitidos, porque cada emisión se cobra:
 
 ```bash
 export API='<Invoke URL del stage>' CLIENT_ID='<app client id>' TEST_PASSWORD='<contraseña>'
 export EC2_URL='http://<elastic-ip>:8085'   # opcional: comprueba también una llamada interna
+export M2M_TOKEN='<access token de svc-asignaciones>'            # opcional: servicio con el scope
+export M2M_NO_SCOPE_TOKEN='<access token de svc-conductores>'    # opcional: servicio sin el scope
 ./scripts/verify-authorizer.sh
 ```
 

@@ -11,6 +11,12 @@
 #   EC2_URL         direct service URL, e.g. http://<elastic-ip>:8085 (optional; skips the check if empty)
 # Optional:
 #   AWS_REGION      defaults to us-east-1
+#   M2M_TOKEN           client_credentials access token of a service with the fleetops-conductores/read
+#                       scope (e.g. svc-asignaciones). Skips the service checks if empty.
+#   M2M_NO_SCOPE_TOKEN  client_credentials access token of a service without that scope (e.g.
+#                       svc-conductores). Skips that check if empty.
+#   The script never requests service tokens itself: each token request is billed by Cognito, so reuse a
+#   token while it is valid (12 h).
 #
 # Test users (Cognito groups): admin1 (FLEET_ADMIN), driver1 (DRIVER, custom:driver_id of an existing
 # driver), driver_ghost (DRIVER, custom:driver_id that does not exist), driver_noid (DRIVER, no
@@ -109,10 +115,32 @@ check driver1 POST "/drivers/$DRIVER1_ID/medical-release" 403 "${TOKEN[driver1]}
 check driver_ghost GET "/drivers/$GHOST_ID" 404 "${TOKEN[driver_ghost]}"
 routes_all_forbidden driver_noid "${TOKEN[driver_noid]}" "$DRIVER1_ID"
 
+# MANAGEMENT: only the driver list
+check manager1 GET  "/drivers/$DRIVER1_ID" 403 "${TOKEN[manager1]}"
+check manager1 GET  "/drivers" 200 "${TOKEN[manager1]}"
+check manager1 POST "/drivers" 403 "${TOKEN[manager1]}"
+check manager1 PUT  "/drivers/$DRIVER1_ID" 403 "${TOKEN[manager1]}"
+check manager1 POST "/drivers/$DRIVER1_ID/medical-release" 403 "${TOKEN[manager1]}"
+
 # Groups without access to this service
-for user in employee1 tech1 manager1; do
+for user in employee1 tech1; do
   routes_all_forbidden "$user" "${TOKEN[$user]}" "$DRIVER1_ID"
 done
+
+# Services with a client_credentials access token: only the read routes, and only with the scope
+M2M_TOKEN="${M2M_TOKEN:-}"
+M2M_NO_SCOPE_TOKEN="${M2M_NO_SCOPE_TOKEN:-}"
+if [[ -n "$M2M_TOKEN" ]]; then
+  check "m2m read" GET  "/drivers/$DRIVER1_ID" 200 "$M2M_TOKEN"
+  check "m2m read" GET  "/drivers" 200 "$M2M_TOKEN"
+  check "m2m read" POST "/drivers" 403 "$M2M_TOKEN"
+  check "m2m read" PUT  "/drivers/$DRIVER1_ID" 403 "$M2M_TOKEN"
+  check "m2m read" POST "/drivers/$DRIVER1_ID/medical-release" 403 "$M2M_TOKEN"
+fi
+if [[ -n "$M2M_NO_SCOPE_TOKEN" ]]; then
+  check "m2m sin scope" GET "/drivers" 403 "$M2M_NO_SCOPE_TOKEN"
+  check "m2m sin scope" GET "/drivers/$DRIVER1_ID" 403 "$M2M_NO_SCOPE_TOKEN"
+fi
 
 # No token (Gateway 401) and a token with a broken signature (403)
 check "sin token" GET "/drivers/$DRIVER1_ID" 401
