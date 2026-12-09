@@ -9,6 +9,7 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import co.edu.univalle.conductores.adapter.out.auth.ServiceTokenClientInterceptor;
 import co.edu.univalle.conductores.application.logging.LogContext;
 import co.edu.univalle.conductores.application.port.out.DocumentValidityPort;
 import co.edu.univalle.conductores.config.DocumentacionClientConfig;
@@ -47,6 +48,7 @@ class HttpDocumentValidityAdapterWireMockTest {
         return config.documentValidityPort(
                 props,
                 new CorrelationIdClientInterceptor(),
+                ServiceTokenClientInterceptor.disabled(),
                 config.documentacionCircuitBreaker(props));
     }
 
@@ -131,6 +133,7 @@ class HttpDocumentValidityAdapterWireMockTest {
         DocumentValidityPort adapter = config.documentValidityPort(
                 props,
                 new CorrelationIdClientInterceptor(),
+                ServiceTokenClientInterceptor.disabled(),
                 config.documentacionCircuitBreaker(props));
 
         assertThatThrownBy(() -> adapter.findDriversWithValidLicense(List.of(UUID.randomUUID()), VALID_UNTIL))

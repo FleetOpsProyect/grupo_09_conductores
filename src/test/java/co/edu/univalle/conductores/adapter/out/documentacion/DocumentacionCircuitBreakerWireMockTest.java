@@ -8,6 +8,7 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import co.edu.univalle.conductores.adapter.out.auth.ServiceTokenClientInterceptor;
 import co.edu.univalle.conductores.application.port.out.DocumentValidityPort;
 import co.edu.univalle.conductores.config.DocumentacionClientConfig;
 import co.edu.univalle.conductores.config.DocumentacionProperties;
@@ -48,7 +49,7 @@ class DocumentacionCircuitBreakerWireMockTest {
                 wireMock.baseUrl(), 1000, new CircuitBreakerSettings(5, 30_000L));
         CircuitBreaker cb = config.documentacionCircuitBreaker(props);
         DocumentValidityPort adapter = config.documentValidityPort(
-                props, new CorrelationIdClientInterceptor(), cb);
+                props, new CorrelationIdClientInterceptor(), ServiceTokenClientInterceptor.disabled(), cb);
 
         wireMock.stubFor(get(urlPathEqualTo("/documents/validity-check"))
                 .willReturn(aResponse().withStatus(503)));
@@ -76,7 +77,7 @@ class DocumentacionCircuitBreakerWireMockTest {
                 wireMock.baseUrl(), 1000, new CircuitBreakerSettings(5, 150L));
         CircuitBreaker cb = config.documentacionCircuitBreaker(props);
         DocumentValidityPort adapter = config.documentValidityPort(
-                props, new CorrelationIdClientInterceptor(), cb);
+                props, new CorrelationIdClientInterceptor(), ServiceTokenClientInterceptor.disabled(), cb);
 
         wireMock.stubFor(get(urlPathEqualTo("/documents/validity-check"))
                 .willReturn(aResponse().withStatus(500)));

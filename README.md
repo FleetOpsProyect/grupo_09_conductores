@@ -52,7 +52,11 @@ Toda la configuración llega por variables de entorno (DEV_04). La columna **Loc
 | `OUTBOX_WAKE_UP_CHECK_MS` | Cada cuánto el publicador revisa en memoria si un caso de uso avisó de eventos nuevos. No consulta Firestore. | `500` | `500` | Implementada |
 | `OUTBOX_BATCH_SIZE` | Máximo de eventos pendientes por ciclo del publicador. | `50` | `50` | Implementada |
 | `OUTBOX_PUBLISHER_ENABLED` | Habilita el publicador periódico del outbox. | `true` | `true` | Implementada |
-| `DOCUMENTACION_URL` | URL base del servicio de Documentación (G1). Vacía: `GET /drivers?valid_until=...` responde `503 DEPENDENCY_UNAVAILABLE`. | vacía (la entrega el equipo de Documentación) | vacía en el ejemplo; en la EC2, la URL real | Implementada (HU-07) |
+| `DOCUMENTACION_URL` | URL base del servicio de Documentación (G1). Vacía: `GET /drivers?valid_until=...` responde `503 DEPENDENCY_UNAVAILABLE`. Por API Gateway es la URL del Gateway y requiere `M2M_CLIENT_ID`. | vacía (la entrega el equipo de Documentación) | vacía en el ejemplo; en la EC2, la URL del Gateway | Implementada (HU-07) |
+| `M2M_CLIENT_ID` | App client `svc-conductores` de Cognito, para pedir el token de servicio (`client_credentials`) que se envía a otros servicios por API Gateway. Vacía: las llamadas salen sin token. | vacía | el de `svc-conductores` | Implementada |
+| `M2M_CLIENT_SECRET` | Secreto de ese app client. Obligatorio si hay `M2M_CLIENT_ID`. Nunca se sube al repositorio. | vacía | secreto entregado por el dueño del API Gateway | Implementada |
+| `M2M_TOKEN_URL` | Endpoint `/oauth2/token` del dominio de Cognito. Obligatorio si hay `M2M_CLIENT_ID`. | `https://us-east-1dqalptb23.auth.us-east-1.amazoncognito.com/oauth2/token` | igual | Implementada |
+| `M2M_TOKEN_TIMEOUT_MS` | Timeout de la petición del token a Cognito. | `2000` (2 s) | `2000` (2 s) | Implementada |
 | `DOCUMENTACION_TIMEOUT_MS` | Timeout hacia Documentación. | `2000` (2 s) | `2000` (2 s) | Implementada (HU-07) |
 | `CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES` | Fallos consecutivos para abrir el Circuit Breaker. | `5` | `5` | Implementada (HU-07) |
 | `CIRCUIT_BREAKER_WAIT_DURATION_MS` | Espera con el circuito abierto. | `30000` (30 s) | `30000` (30 s) | Implementada (HU-07) |
@@ -211,6 +215,11 @@ El endpoint `GET /drivers` admite el parámetro opcional `valid_until=AAAA-MM-DD
 - **Configuración de Documentación y Circuit Breaker (Resilience4j)**:
   - `DOCUMENTACION_URL`: URL base del servicio de Documentación.
   - `DOCUMENTACION_TIMEOUT_MS`: timeout HTTP hacia Documentación (por defecto `2000` ms).
+  - `M2M_CLIENT_ID`, `M2M_CLIENT_SECRET` y `M2M_TOKEN_URL`: credencial de servicio para llamar a
+    Documentación por API Gateway. El servicio pide el token a Cognito una vez, lo reutiliza hasta 5
+    minutos antes de que venza (dura 12 horas) y lo envía como `Authorization: Bearer`. Si Documentación
+    responde `403`, pide un token nuevo y reintenta una sola vez. Si Cognito no responde, la consulta
+    falla igual que si Documentación estuviera caída (`503 DEPENDENCY_UNAVAILABLE`).
   - `CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES`: fallos consecutivos necesarios para abrir el circuito (por defecto `5`).
   - `CIRCUIT_BREAKER_WAIT_DURATION_MS`: tiempo que permanece abierto antes de pasar a *half-open* (por defecto `30000` ms).
 - **Fallo de dependencia (`503 DEPENDENCY_UNAVAILABLE`)**: si Documentación tarda más del timeout, responde 5xx o el circuito está abierto en cualquier lote, toda la petición falla inmediatamente con `503 DEPENDENCY_UNAVAILABLE` (`"No fue posible validar la vigencia de las licencias, intente nuevamente"`), sin devolver listas parciales.

@@ -33,6 +33,13 @@ app:
     emulator-host: ${FIREBASE_EMULATOR_HOST:}
   firestore:
     timeout: ${FIRESTORE_TIMEOUT:2s}
+  service-auth:
+    # Credencial de servicio (OAuth2 client_credentials de Cognito) para llamar a otros microservicios por
+    # API Gateway. Sin M2M_CLIENT_ID las llamadas salen sin token.
+    client-id: ${M2M_CLIENT_ID:}
+    client-secret: ${M2M_CLIENT_SECRET:}
+    token-url: ${M2M_TOKEN_URL:}
+    timeout-ms: ${M2M_TOKEN_TIMEOUT_MS:2000}
   documentacion:
     url: ${DOCUMENTACION_URL:}
     timeout-ms: ${DOCUMENTACION_TIMEOUT_MS:2000}
