@@ -808,6 +808,25 @@ Para rotarlo: primero se cambia en las integraciones del Gateway y después en n
 (`sudo nginx -t && sudo systemctl reload nginx`). Entre un paso y otro, las peticiones del Gateway
 reciben `403`.
 
+La configuración está versionada, sin el secreto, en
+[`nginx/microservicio.conf.template`](nginx/microservicio.conf.template). Para montarla en una EC2 nueva
+(Amazon Linux 2023), con los puertos 80 y 443 abiertos y el dominio de DuckDNS apuntando a la Elastic IP:
+
+```bash
+sudo dnf install -y nginx certbot python3-certbot-nginx
+sudo systemctl enable --now nginx
+# Copia la plantilla a la EC2 (por ejemplo, con scp a ~/microservicio.conf.template) y pon el secreto
+read -rs ORIGIN_SECRET   # el mismo valor de las integraciones del Gateway; no queda en el historial
+sed "s/__ORIGIN_SECRET__/$ORIGIN_SECRET/" ~/microservicio.conf.template \
+  | sudo tee /etc/nginx/conf.d/microservicio.conf > /dev/null
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d fleetops-conductores.duckdns.org --redirect --agree-tos -m <correo>
+sudo systemctl enable --now certbot-renew.timer   # renovación automática del certificado (90 días)
+```
+
+Comprobación: `curl -i https://fleetops-conductores.duckdns.org/drivers` debe responder `403`, y
+`scripts/verify-authorizer.sh` con `DIRECT_URL` debe pasar completo.
+
 ### Elastic IP
 
 Se asignó una Elastic IP a la instancia para que la dirección no cambie al reiniciar. El secret

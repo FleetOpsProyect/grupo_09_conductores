@@ -1,0 +1,26 @@
+# Proxy inverso del microservicio de conductores en la EC2 (/etc/nginx/conf.d/microservicio.conf).
+#
+# Plantilla ANTES de certbot: `certbot --nginx --redirect` agrega a este bloque `listen 443 ssl` y los
+# certificados, y crea otro bloque en el 80 que solo redirige a HTTPS. La línea del secreto queda dentro
+# del `location /` del bloque HTTPS.
+#
+# __ORIGIN_SECRET__ se reemplaza en la EC2 por el mismo valor que API Gateway envía en
+# `overwrite:header.x-origin-secret`. El secreto nunca se versiona. Pasos en el README, sección
+# "HTTPS con nginx y header secreto".
+server {
+    listen 80;
+    server_name fleetops-conductores.duckdns.org;
+
+    location / {
+        # Solo API Gateway conoce el secreto: lo que llegue directo al dominio recibe 403.
+        if ($http_x_origin_secret != "__ORIGIN_SECRET__") { return 403; }
+
+        # El contenedor publica la API solo en loopback (docker-compose.prod.yml).
+        proxy_pass http://127.0.0.1:8085;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
