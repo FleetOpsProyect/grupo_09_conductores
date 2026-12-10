@@ -10,6 +10,8 @@ services:
     environment:
       FIREBASE_EMULATOR_HOST: firestore-emulator:8080
       SPRING_CLOUD_AWS_ENDPOINT: http://localstack:4566
+      # Local: API without a token unless the .env turns the Cognito JWT validation on.
+      SECURITY_ENABLED: ${SECURITY_ENABLED:-false}
     ports:
       - "${SERVER_PORT:-8085}:${SERVER_PORT:-8085}"
       - "${MANAGEMENT_PORT:-18001}:${MANAGEMENT_PORT:-18001}"

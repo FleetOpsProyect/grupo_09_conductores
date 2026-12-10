@@ -33,6 +33,22 @@ app:
     emulator-host: ${FIREBASE_EMULATOR_HOST:}
   firestore:
     timeout: ${FIRESTORE_TIMEOUT:2s}
+  security:
+    # Validación del JWT de Cognito en el servicio, detrás del authorizer de API Gateway. Solo autentica
+    # (token de nuestro pool y de un app client conocido); los permisos siguen en el authorizer.
+    # SECURITY_ENABLED=false solo en desarrollo local.
+    enabled: ${SECURITY_ENABLED:true}
+    issuer-uri: ${SECURITY_ISSUER_URI:https://cognito-idp.us-east-1.amazonaws.com/us-east-1_dQAlPTB23}
+    user-client-ids: ${SECURITY_USER_CLIENT_IDS:2o56a6s9hml2mv078c983mqt5n}
+    # Misma lista que M2M_CLIENT_IDS del authorizer. Vacía: los access tokens de servicio reciben 401.
+    service-client-ids: ${SECURITY_SERVICE_CLIENT_IDS:}
+  service-auth:
+    # Credencial de servicio (OAuth2 client_credentials de Cognito) para llamar a otros microservicios por
+    # API Gateway. Sin M2M_CLIENT_ID las llamadas salen sin token.
+    client-id: ${M2M_CLIENT_ID:}
+    client-secret: ${M2M_CLIENT_SECRET:}
+    token-url: ${M2M_TOKEN_URL:}
+    timeout-ms: ${M2M_TOKEN_TIMEOUT_MS:2000}
   documentacion:
     url: ${DOCUMENTACION_URL:}
     timeout-ms: ${DOCUMENTACION_TIMEOUT_MS:2000}

@@ -52,7 +52,15 @@ Toda la configuración llega por variables de entorno (DEV_04). La columna **Loc
 | `OUTBOX_WAKE_UP_CHECK_MS` | Cada cuánto el publicador revisa en memoria si un caso de uso avisó de eventos nuevos. No consulta Firestore. | `500` | `500` | Implementada |
 | `OUTBOX_BATCH_SIZE` | Máximo de eventos pendientes por ciclo del publicador. | `50` | `50` | Implementada |
 | `OUTBOX_PUBLISHER_ENABLED` | Habilita el publicador periódico del outbox. | `true` | `true` | Implementada |
-| `DOCUMENTACION_URL` | URL base del servicio de Documentación (G1). Vacía: `GET /drivers?valid_until=...` responde `503 DEPENDENCY_UNAVAILABLE`. | vacía (la entrega el equipo de Documentación) | vacía en el ejemplo; en la EC2, la URL real | Implementada (HU-07) |
+| `DOCUMENTACION_URL` | URL base del servicio de Documentación (G1). Vacía: `GET /drivers?valid_until=...` responde `503 DEPENDENCY_UNAVAILABLE`. Por API Gateway es la URL del Gateway y requiere `M2M_CLIENT_ID`. | vacía (la entrega el equipo de Documentación) | vacía en el ejemplo; en la EC2, la URL del Gateway | Implementada (HU-07) |
+| `M2M_CLIENT_ID` | App client `svc-conductores` de Cognito, para pedir el token de servicio (`client_credentials`) que se envía a otros servicios por API Gateway. Vacía: las llamadas salen sin token. | vacía | el de `svc-conductores` | Implementada |
+| `M2M_CLIENT_SECRET` | Secreto de ese app client. Obligatorio si hay `M2M_CLIENT_ID`. Nunca se sube al repositorio. | vacía | secreto entregado por el dueño del API Gateway | Implementada |
+| `M2M_TOKEN_URL` | Endpoint `/oauth2/token` del dominio de Cognito. Obligatorio si hay `M2M_CLIENT_ID`. | `https://us-east-1dqalptb23.auth.us-east-1.amazoncognito.com/oauth2/token` | igual | Implementada |
+| `M2M_TOKEN_TIMEOUT_MS` | Timeout de la petición del token a Cognito. | `2000` (2 s) | `2000` (2 s) | Implementada |
+| `SECURITY_ENABLED` | Valida en el servicio el JWT de Cognito de cada petición (ver "Autenticación y roles"). `false` deja la API abierta y avisa en el log; solo para desarrollo. | `false` | `true` (valor por defecto) | Implementada |
+| `SECURITY_ISSUER_URI` | Emisor del user pool; de ahí sale la URL del JWKS. | `https://cognito-idp.us-east-1.amazonaws.com/us-east-1_dQAlPTB23` (valor por defecto) | igual | Implementada |
+| `SECURITY_USER_CLIENT_IDS` | App clients de personas aceptados en el `aud` del ID token, separados por comas. | `2o56a6s9hml2mv078c983mqt5n` (valor por defecto) | igual | Implementada |
+| `SECURITY_SERVICE_CLIENT_IDS` | App clients de servicios aceptados en el `client_id` del access token, separados por comas. Misma lista que `M2M_CLIENT_IDS` del authorizer. Vacía: los tokens de servicio reciben `401`. | vacía | la de `M2M_CLIENT_IDS` | Implementada |
 | `DOCUMENTACION_TIMEOUT_MS` | Timeout hacia Documentación. | `2000` (2 s) | `2000` (2 s) | Implementada (HU-07) |
 | `CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES` | Fallos consecutivos para abrir el Circuit Breaker. | `5` | `5` | Implementada (HU-07) |
 | `CIRCUIT_BREAKER_WAIT_DURATION_MS` | Espera con el circuito abierto. | `30000` (30 s) | `30000` (30 s) | Implementada (HU-07) |
@@ -127,23 +135,38 @@ Nota: se fija `localstack/localstack:4.14.0` (última imagen Community); el tag 
 
 ### Autenticación y roles
 
-El servicio no valida tokens ni roles. Lo hace el authorizer `fleetops-authorizer` (Lambda) del HTTP
-API `fleetops-api` en API Gateway, antes de que la petición llegue a la EC2:
+La autorización (quién puede hacer qué) la hace el authorizer `fleetops-authorizer` (Lambda) del HTTP
+API `fleetops-api` en API Gateway, antes de que la petición llegue a la EC2. Acepta dos tipos de token
+de Cognito y nunca los mezcla:
 
-- Verifica el **ID token** de Cognito: firma RS256, emisor, audiencia (`APP_CLIENT_ID`), expiración y
-  `token_use = id`.
-- Busca la ruta en un catálogo de grupos de Cognito permitidos. Una ruta que no está en el catálogo se
-  rechaza.
+- **Personas, con ID token:** verifica firma RS256, emisor, audiencia (`APP_CLIENT_ID`), expiración y
+  `token_use = id`, y autoriza por los grupos de Cognito del usuario.
+- **Servicios, con access token** del flujo OAuth2 `client_credentials`: verifica firma, emisor,
+  expiración, `token_use = access` y que el `client_id` sea uno de los app clients de servicio
+  (`M2M_CLIENT_IDS`). Autoriza por el scope del token, no por grupos.
 
-| Ruta | Grupos permitidos |
-| :--- | :--- |
-| `POST /drivers` | `FLEET_ADMIN` |
-| `GET /drivers` (con o sin `valid_until`) | `FLEET_ADMIN` |
-| `GET /drivers/{id}` | `FLEET_ADMIN`; `DRIVER` solo si su `custom:driver_id` es igual al `{id}` |
-| `PUT /drivers/{id}` | `FLEET_ADMIN` |
-| `POST /drivers/{id}/medical-release` | `FLEET_ADMIN` |
+Una ruta que no está en el catálogo del tipo de token se rechaza.
 
-Los grupos `EMPLOYEE`, `MAINTENANCE_TECHNICIAN` y `MANAGEMENT` no tienen acceso a estas rutas.
+| Ruta | Personas (grupos) | Servicios (scope) |
+| :--- | :--- | :--- |
+| `POST /drivers` | `FLEET_ADMIN` | — |
+| `GET /drivers` (con o sin `valid_until`) | `FLEET_ADMIN`, `MANAGEMENT` | `fleetops-conductores/read` |
+| `GET /drivers/{id}` | `FLEET_ADMIN`; `DRIVER` solo si su `custom:driver_id` es igual al `{id}` | `fleetops-conductores/read` |
+| `PUT /drivers/{id}` | `FLEET_ADMIN` | — |
+| `POST /drivers/{id}/medical-release` | `FLEET_ADMIN` | — |
+
+Los grupos `EMPLOYEE` y `MAINTENANCE_TECHNICIAN` no tienen acceso a estas rutas. Hoy tienen el scope
+`fleetops-conductores/read` los app clients `svc-asignaciones` y `svc-telemetria`.
+
+Un servicio pide su token así (el secreto de su app client se entrega a cada equipo por privado):
+
+```bash
+curl -s -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials \
+  https://us-east-1dqalptb23.auth.us-east-1.amazoncognito.com/oauth2/token
+```
+
+El token dura 12 horas y Cognito cobra cada emisión, así que el servicio debe guardarlo en memoria y
+reutilizarlo hasta poco antes de que venza, en vez de pedir uno por llamada.
 
 Respuestas de API Gateway (no siguen el formato común de error; las genera el Gateway):
 
@@ -152,19 +175,46 @@ Respuestas de API Gateway (no siguen el formato común de error; las genera el G
 | Sin encabezado `Authorization` | `401 {"message":"Unauthorized"}` |
 | Token inválido, alterado o expirado | `403 {"message":"Forbidden"}` |
 | Grupo no permitido, o `DRIVER` con un `{id}` que no es el suyo | `403 {"message":"Forbidden"}` |
+| Access token de servicio sin el scope de la ruta, o de un app client no registrado | `403 {"message":"Forbidden"}` |
 | La Lambda falla o supera su tiempo | `500` |
 
-La única llamada interna de otro microservicio es la de Asignaciones a
-`GET /drivers?status=ACTIVE&valid_until=...`. Va directa a la EC2, sin JWT, y no pasa por el authorizer.
-Ningún servicio llama a `GET /drivers/{id}`.
+Además, el servicio **autentica** cada petición por su cuenta (`SECURITY_ENABLED`, activo por defecto),
+como segundo candado por si alguien llega a la EC2 sin pasar por el Gateway. Con Spring Security
+(resource server) verifica la firma RS256 contra el JWKS del pool, el emisor y la expiración, y acepta
+los mismos dos tipos de token que el authorizer: ID token con `aud` en `SECURITY_USER_CLIENT_IDS`, o
+access token con `client_id` en `SECURITY_SERVICE_CLIENT_IDS`. Como el authorizer, lee el token con o
+sin el prefijo `Bearer `. **No repite los permisos** por grupo, scope ni "el conductor solo ve lo suyo":
+duplicarlos obligaría a mantener las reglas en dos lugares. Actuator (puerto de gestión), Swagger y
+`/error` no piden token. El JWKS se descarga con el primer token y queda en caché.
+
+Respuestas del servicio, en el formato de error común (solo se ven si la petición pasó el Gateway, o si
+llegó directo a la EC2):
+
+| Caso | Respuesta |
+| :--- | :--- |
+| Sin token, o token inválido, vencido, de otro pool o de un app client no aceptado | `401 UNAUTHORIZED`, con `WWW-Authenticate: Bearer` |
+| No se pudo descargar el JWKS de Cognito (3 s de timeout) | `503 AUTH_UNAVAILABLE` |
+
+El log registra el motivo del rechazo, nunca el token. Si tras un despliegue todo responde `401`,
+revisa `SECURITY_SERVICE_CLIENT_IDS` (llamadas de servicios) y el emisor en el log de arranque
+(`Security enabled: ...`); para salir del paso, `SECURITY_ENABLED=false` y
+`docker compose -f docker-compose.prod.yml up -d backend` reabren la API sin otro despliegue.
+
+La única llamada de otro microservicio es la de Asignaciones a
+`GET /drivers?status=ACTIVE&valid_until=...`. Lo recomendado es que pase por API Gateway con el access
+token de `svc-asignaciones`. Mientras migra, puede seguir usando el ID token de un usuario de prueba con
+grupo `FLEET_ADMIN`: el authorizer conserva intacta la autorización por grupos. Ningún servicio llama a
+`GET /drivers/{id}`.
 
 Para verificar el catálogo después de cada despliegue, `scripts/verify-authorizer.sh` pide los tokens de
 los usuarios de prueba a Cognito, llama a todas las rutas por API Gateway y compara cada código con el
-esperado:
+esperado. Los casos de servicios son opcionales y usan tokens ya emitidos, porque cada emisión se cobra:
 
 ```bash
 export API='<Invoke URL del stage>' CLIENT_ID='<app client id>' TEST_PASSWORD='<contraseña>'
-export EC2_URL='http://<elastic-ip>:8085'   # opcional: comprueba también una llamada interna
+export DIRECT_URL='https://fleetops-conductores.duckdns.org'  # opcional: la llamada directa debe dar 403
+export M2M_TOKEN='<access token de svc-asignaciones>'            # opcional: servicio con el scope
+export M2M_NO_SCOPE_TOKEN='<access token de svc-conductores>'    # opcional: servicio sin el scope
 ./scripts/verify-authorizer.sh
 ```
 
@@ -191,6 +241,11 @@ El endpoint `GET /drivers` admite el parámetro opcional `valid_until=AAAA-MM-DD
 - **Configuración de Documentación y Circuit Breaker (Resilience4j)**:
   - `DOCUMENTACION_URL`: URL base del servicio de Documentación.
   - `DOCUMENTACION_TIMEOUT_MS`: timeout HTTP hacia Documentación (por defecto `2000` ms).
+  - `M2M_CLIENT_ID`, `M2M_CLIENT_SECRET` y `M2M_TOKEN_URL`: credencial de servicio para llamar a
+    Documentación por API Gateway. El servicio pide el token a Cognito una vez, lo reutiliza hasta 5
+    minutos antes de que venza (dura 12 horas) y lo envía como `Authorization: Bearer`. Si Documentación
+    responde `403`, pide un token nuevo y reintenta una sola vez. Si Cognito no responde, la consulta
+    falla igual que si Documentación estuviera caída (`503 DEPENDENCY_UNAVAILABLE`).
   - `CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES`: fallos consecutivos necesarios para abrir el circuito (por defecto `5`).
   - `CIRCUIT_BREAKER_WAIT_DURATION_MS`: tiempo que permanece abierto antes de pasar a *half-open* (por defecto `30000` ms).
 - **Fallo de dependencia (`503 DEPENDENCY_UNAVAILABLE`)**: si Documentación tarda más del timeout, responde 5xx o el circuito está abierto en cualquier lote, toda la petición falla inmediatamente con `503 DEPENDENCY_UNAVAILABLE` (`"No fue posible validar la vigencia de las licencias, intente nuevamente"`), sin devolver listas parciales.
@@ -411,8 +466,8 @@ HTTP (modelo pull). Así no se instala en producción más de lo necesario.
 | Grafana 13.3.1 | Máquina local, `observability/docker-compose.yml` | `13000` | Dashboards |
 
 Los puertos no estándar siguen la recomendación de OWASP. Las métricas del servicio están en
-el puerto de gestión `18001`, no en el `8085` de la API: el `8085` puede ser público
-sin exponer las métricas.
+el puerto de gestión `18001`, no en el `8085` de la API, así que la API y las métricas se exponen por
+separado.
 
 ### Logs en JSON y correlation_id (TEC_03)
 
@@ -754,14 +809,50 @@ perfil de instancia (rol IAM).
 | Puerto | Protocolo | Fuente | Nota |
 | :--- | :--- | :--- | :--- |
 | 22 | TCP | `0.0.0.0/0` | SSH del workflow CD y del equipo. Excepción documentada: las IPs de GitHub Actions cambian |
-| 8085 | TCP | `0.0.0.0/0` | **Limitación**: API Gateway llega sin VPC Link, así que no se puede limitar a su origen |
+| 80 | TCP | `0.0.0.0/0` | nginx: redirige a HTTPS y permite que certbot renueve el certificado |
+| 443 | TCP | `0.0.0.0/0` | nginx con HTTPS. API Gateway llega sin VPC Link, así que no se puede limitar a su origen |
 | 18001 | TCP | Mi IP | Métricas y salud del servicio, para el Prometheus local (DEV_08) |
 | 19100 | TCP | Mi IP | node_exporter, para el Prometheus local (DEV_08) |
 | 18080 | TCP | Mi IP | cAdvisor, para el Prometheus local (DEV_08) |
 
-Las reglas de 22 y 8085 están abiertas a Internet y son limitaciones conocidas; las de métricas solo
-admiten la IP de quien monitorea. Para cerrar el 8085 hace falta un
-VPC Link entre API Gateway y la EC2; para cerrar el 22, desplegar con AWS Systems Manager en vez de SSH.
+El `8085` no tiene regla y el contenedor solo lo publica en `127.0.0.1`: la API entra únicamente por
+nginx. La regla de 22 está abierta a Internet y es una limitación conocida; para cerrarla habría que
+desplegar con AWS Systems Manager en vez de SSH. Las de métricas solo admiten la IP de quien monitorea.
+
+### HTTPS con nginx y header secreto
+
+API Gateway llama a `https://fleetops-conductores.duckdns.org`. En la EC2, nginx termina TLS con un
+certificado de Let's Encrypt (certbot, renovación automática) y reenvía a `http://127.0.0.1:8085`.
+
+Como el 443 está abierto a Internet, nginx rechaza con `403` toda petición que no traiga el header
+`x-origin-secret`. Solo API Gateway lo agrega, en la configuración de las integraciones de Conductores
+(`overwrite:header.x-origin-secret`). Así, quien llame directo al dominio no se salta el authorizer,
+aunque tenga un token válido. Detrás de nginx, el servicio además exige un JWT válido de Cognito (ver
+"Autenticación y roles"). El secreto está en la config de nginx
+(`/etc/nginx/conf.d/microservicio.conf`) y en las integraciones del Gateway, nunca en el repositorio.
+
+Para rotarlo: primero se cambia en las integraciones del Gateway y después en nginx
+(`sudo nginx -t && sudo systemctl reload nginx`). Entre un paso y otro, las peticiones del Gateway
+reciben `403`.
+
+La configuración está versionada, sin el secreto, en
+[`nginx/microservicio.conf.template`](nginx/microservicio.conf.template). Para montarla en una EC2 nueva
+(Amazon Linux 2023), con los puertos 80 y 443 abiertos y el dominio de DuckDNS apuntando a la Elastic IP:
+
+```bash
+sudo dnf install -y nginx certbot python3-certbot-nginx
+sudo systemctl enable --now nginx
+# Copia la plantilla a la EC2 (por ejemplo, con scp a ~/microservicio.conf.template) y pon el secreto
+read -rs ORIGIN_SECRET   # el mismo valor de las integraciones del Gateway; no queda en el historial
+sed "s/__ORIGIN_SECRET__/$ORIGIN_SECRET/" ~/microservicio.conf.template \
+  | sudo tee /etc/nginx/conf.d/microservicio.conf > /dev/null
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d fleetops-conductores.duckdns.org --redirect --agree-tos -m <correo>
+sudo systemctl enable --now certbot-renew.timer   # renovación automática del certificado (90 días)
+```
+
+Comprobación: `curl -i https://fleetops-conductores.duckdns.org/drivers` debe responder `403`, y
+`scripts/verify-authorizer.sh` con `DIRECT_URL` debe pasar completo.
 
 ### Elastic IP
 
@@ -778,9 +869,11 @@ Se asignó una Elastic IP a la instancia para que la dirección no cambie al rei
 
 ## Limitaciones conocidas a corregir/implementar en futuro cercano
 
-- Los puertos `22` y `8085` están abiertos a `0.0.0.0/0` (ver "Security group de la EC2").
-- Las llamadas entre servicios no llevan identidad: Asignaciones llama a `GET /drivers` directo a la
-  EC2 sin token, y nosotros llamamos a Documentación igual.
+- El puerto `22` está abierto a `0.0.0.0/0` (ver "Security group de la EC2").
+- El servicio autentica el JWT pero no repite los permisos del authorizer: quien tenga el secreto de
+  nginx y un token válido cualquiera (por ejemplo, el de un `DRIVER`) puede llamar directo a la EC2 y
+  saltarse las reglas por grupo, scope y "solo lo suyo". Un token revocado se acepta hasta que vence,
+  porque la validación es local.
 - La política TTL de `processed_events` no está activa por el plan Spark de Firebase (ver
   "Retención de `processed_events`").
 - `document_numbers` no guarda `created_at`.
