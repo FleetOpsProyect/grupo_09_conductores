@@ -1,5 +1,6 @@
 package co.edu.univalle.conductores.config;
 
+import co.edu.univalle.conductores.adapter.out.auth.ServiceTokenClientInterceptor;
 import co.edu.univalle.conductores.adapter.out.documentacion.CorrelationIdClientInterceptor;
 import co.edu.univalle.conductores.adapter.out.documentacion.HttpDocumentValidityAdapter;
 import co.edu.univalle.conductores.application.port.out.DocumentValidityPort;
@@ -46,6 +47,8 @@ public class DocumentacionClientConfig {
      *
      * @param properties              configuración {@code DOCUMENTACION_URL} y {@code DOCUMENTACION_TIMEOUT_MS}
      * @param correlationInterceptor  interceptor que propaga {@code X-Correlation-Id}
+     * @param serviceTokenInterceptor interceptor que agrega el token de servicio para API Gateway; va de
+     *                                último porque puede repetir la petición si recibe 403
      * @param circuitBreaker          circuit breaker configurado para Documentación
      * @return implementación HTTP de {@link DocumentValidityPort}
      */
@@ -53,6 +56,7 @@ public class DocumentacionClientConfig {
     public DocumentValidityPort documentValidityPort(
             DocumentacionProperties properties,
             CorrelationIdClientInterceptor correlationInterceptor,
+            ServiceTokenClientInterceptor serviceTokenInterceptor,
             CircuitBreaker documentacionCircuitBreaker) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         Duration timeout = Duration.ofMillis(properties.timeoutMs());
@@ -61,7 +65,8 @@ public class DocumentacionClientConfig {
 
         RestClient.Builder builder = RestClient.builder()
                 .requestFactory(requestFactory)
-                .requestInterceptor(correlationInterceptor);
+                .requestInterceptor(correlationInterceptor)
+                .requestInterceptor(serviceTokenInterceptor);
         if (properties.url() != null && !properties.url().isBlank()) {
             builder.baseUrl(properties.url().trim());
         }

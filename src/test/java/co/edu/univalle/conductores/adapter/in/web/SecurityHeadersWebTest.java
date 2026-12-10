@@ -13,6 +13,7 @@ import co.edu.univalle.conductores.application.port.in.ReleaseMedicalBlock;
 import co.edu.univalle.conductores.application.port.in.UpdateDriver;
 import co.edu.univalle.conductores.domain.PageResult;
 import java.util.List;
+import co.edu.univalle.conductores.config.SecurityConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -25,7 +26,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * Verifica que los encabezados de seguridad HTTP estén presentes en respuestas exitosas y de error.
  */
 @WebMvcTest(DriverController.class)
-@Import({ JsonFieldNameResolver.class, CorrelationIdFilter.class, SecurityHeadersFilter.class })
+@Import({ JsonFieldNameResolver.class, CorrelationIdFilter.class, SecurityHeadersFilter.class, SecurityConfig.class })
 class SecurityHeadersWebTest {
 
     @Autowired

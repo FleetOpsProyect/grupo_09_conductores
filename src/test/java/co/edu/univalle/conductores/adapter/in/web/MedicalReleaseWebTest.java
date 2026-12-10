@@ -21,6 +21,7 @@ import co.edu.univalle.conductores.domain.PersistenceUnavailableException;
 import co.edu.univalle.conductores.domain.StatusNotAllowedException;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import co.edu.univalle.conductores.config.SecurityConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -41,7 +42,7 @@ import tools.jackson.databind.json.JsonMapper;
  * (HU10-3).
  */
 @WebMvcTest(DriverController.class)
-@Import({ JsonFieldNameResolver.class, CorrelationIdFilter.class })
+@Import({ JsonFieldNameResolver.class, CorrelationIdFilter.class, SecurityConfig.class })
 @ExtendWith(OutputCaptureExtension.class)
 class MedicalReleaseWebTest {
 

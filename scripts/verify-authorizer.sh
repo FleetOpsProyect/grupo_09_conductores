@@ -2,15 +2,23 @@
 # Verifies the API Gateway authorizer (fleetops-authorizer) for the Conductores routes (SEC-1, HU-03).
 #
 # Gets an ID token for each test user from Cognito, calls every route through API Gateway and compares
-# the HTTP status with the catalog. Also checks one direct call to the EC2 without a token (internal call).
+# the HTTP status with the catalog. Also checks that a direct call to the service, skipping API Gateway,
+# is rejected by nginx because it lacks the x-origin-secret header that only the Gateway adds.
 #
 # Required environment variables:
 #   API             API Gateway invoke URL, without a trailing slash
 #   CLIENT_ID       Cognito app client id used by the authorizer
 #   TEST_PASSWORD   password of the test users (override one user with PASS_<user>, e.g. PASS_admin1)
-#   EC2_URL         direct service URL, e.g. http://<elastic-ip>:8085 (optional; skips the check if empty)
+#   DIRECT_URL      direct service URL, e.g. https://fleetops-conductores.duckdns.org (optional; skips the
+#                   check if empty)
 # Optional:
 #   AWS_REGION      defaults to us-east-1
+#   M2M_TOKEN           client_credentials access token of a service with the fleetops-conductores/read
+#                       scope (e.g. svc-asignaciones). Skips the service checks if empty.
+#   M2M_NO_SCOPE_TOKEN  client_credentials access token of a service without that scope (e.g.
+#                       svc-conductores). Skips that check if empty.
+#   The script never requests service tokens itself: each token request is billed by Cognito, so reuse a
+#   token while it is valid (12 h).
 #
 # Test users (Cognito groups): admin1 (FLEET_ADMIN), driver1 (DRIVER, custom:driver_id of an existing
 # driver), driver_ghost (DRIVER, custom:driver_id that does not exist), driver_noid (DRIVER, no
@@ -25,7 +33,7 @@ set -uo pipefail
 : "${CLIENT_ID:?Set CLIENT_ID to the Cognito app client id}"
 : "${TEST_PASSWORD:?Set TEST_PASSWORD to the test users password}"
 REGION="${AWS_REGION:-us-east-1}"
-EC2_URL="${EC2_URL:-}"
+DIRECT_URL="${DIRECT_URL:-}"
 OTHER_ID="11111111-2222-4333-8444-000000000000"   # an id that belongs to no test user
 
 failures=0
@@ -109,10 +117,32 @@ check driver1 POST "/drivers/$DRIVER1_ID/medical-release" 403 "${TOKEN[driver1]}
 check driver_ghost GET "/drivers/$GHOST_ID" 404 "${TOKEN[driver_ghost]}"
 routes_all_forbidden driver_noid "${TOKEN[driver_noid]}" "$DRIVER1_ID"
 
+# MANAGEMENT: only the driver list
+check manager1 GET  "/drivers/$DRIVER1_ID" 403 "${TOKEN[manager1]}"
+check manager1 GET  "/drivers" 200 "${TOKEN[manager1]}"
+check manager1 POST "/drivers" 403 "${TOKEN[manager1]}"
+check manager1 PUT  "/drivers/$DRIVER1_ID" 403 "${TOKEN[manager1]}"
+check manager1 POST "/drivers/$DRIVER1_ID/medical-release" 403 "${TOKEN[manager1]}"
+
 # Groups without access to this service
-for user in employee1 tech1 manager1; do
+for user in employee1 tech1; do
   routes_all_forbidden "$user" "${TOKEN[$user]}" "$DRIVER1_ID"
 done
+
+# Services with a client_credentials access token: only the read routes, and only with the scope
+M2M_TOKEN="${M2M_TOKEN:-}"
+M2M_NO_SCOPE_TOKEN="${M2M_NO_SCOPE_TOKEN:-}"
+if [[ -n "$M2M_TOKEN" ]]; then
+  check "m2m read" GET  "/drivers/$DRIVER1_ID" 200 "$M2M_TOKEN"
+  check "m2m read" GET  "/drivers" 200 "$M2M_TOKEN"
+  check "m2m read" POST "/drivers" 403 "$M2M_TOKEN"
+  check "m2m read" PUT  "/drivers/$DRIVER1_ID" 403 "$M2M_TOKEN"
+  check "m2m read" POST "/drivers/$DRIVER1_ID/medical-release" 403 "$M2M_TOKEN"
+fi
+if [[ -n "$M2M_NO_SCOPE_TOKEN" ]]; then
+  check "m2m sin scope" GET "/drivers" 403 "$M2M_NO_SCOPE_TOKEN"
+  check "m2m sin scope" GET "/drivers/$DRIVER1_ID" 403 "$M2M_NO_SCOPE_TOKEN"
+fi
 
 # No token (Gateway 401) and a token with a broken signature (403)
 check "sin token" GET "/drivers/$DRIVER1_ID" 401
@@ -124,9 +154,10 @@ POS=$(( ${#ADMIN_TOKEN} - 20 ))
 TAMPERED="${ADMIN_TOKEN:0:POS}${NEW_CHAR}${ADMIN_TOKEN:POS+1}"
 check "token alterado" GET "/drivers/$DRIVER1_ID" 403 "$TAMPERED"
 
-# Internal call straight to the EC2, without the Gateway or a token (HU-02 c4, HU-03 c6)
-if [[ -n "$EC2_URL" ]]; then
-  check "interna EC2" GET "/drivers/$DRIVER1_ID" 200 "" "$EC2_URL"
+# Direct calls to nginx, skipping the Gateway: rejected without the secret header, even with a valid token
+if [[ -n "$DIRECT_URL" ]]; then
+  check "directo"        GET "/drivers/$DRIVER1_ID" 403 "" "$DIRECT_URL"
+  check "directo admin1" GET "/drivers/$DRIVER1_ID" 403 "${TOKEN[admin1]}" "$DIRECT_URL"
 fi
 
 printf '%.0s─' {1..112}; echo
